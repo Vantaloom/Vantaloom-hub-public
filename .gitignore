@@ -1,0 +1,68 @@
+# Vantaloom Hub — 仓根忽略规则
+#
+# 公开化审计（docs/private/hub-public-readiness-audit 的前身在主仓）定下的第一道闸：
+# `web/` 子树是从 monorepo 拆出来的，带了自己的 web/.gitignore，但仓根与 server/
+# 之前没有任何排除规则。一次 `git add .` 就可能把 hub.db / 密钥文件 / 备份 / 构建
+# 产物扫进一个**此时可能已经公开**的仓。宁可多挡，不可漏挡。
+
+# ── 数据库（绝不入库：含全部用户/机器/会话/余额）──
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+hub.db*
+
+# ── 机上密钥 / 密文文件（运行时从文件读，从不入库）──
+.jwt-secret
+.smtp-pass
+.search-key
+.search-url
+*.pem
+*.key
+*.crt
+id_ed25519*
+id_rsa*
+known_hosts*
+*.env
+.env
+.env.*
+!.env.example
+
+# ── 备份（含历史数据库快照，可能含已归档的上游凭据）──
+backups/
+*.bak
+
+# ── 私有运维资料（生产基础设施地图：IP / 服务器布局 / 运维手册）──
+# 保留在本地可用，但绝不随公开仓分发。见下面各子目录。
+docs/private/
+scripts/private/
+ops/private/
+# 运维脚本的本地覆盖（真实生产坐标住这里，不入库）。
+*.local.ps1
+
+# ── Go 构建产物 ──
+/server/hub
+/server/hub.exe
+/server/vantaloom-hub
+/server/vantaloom-hub.exe
+/server/cmd/**/*.exe
+/server/internal/webembed/dist/*
+!/server/internal/webembed/dist/placeholder.txt
+/.local-run/
+/.local-e2e/
+/dist/
+*.exe
+*.test
+*.out
+*.prof
+
+# ── 临时 / 工作文件 ──
+*.log
+*.tmp
+*.partial
+/incoming/
+/releases/
+.DS_Store
+
+# web/ 有自己的 .gitignore（node_modules / .next / out / *.tsbuildinfo …），这里不重复。

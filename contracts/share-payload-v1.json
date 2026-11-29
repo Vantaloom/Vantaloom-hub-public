@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "title": "0.16.53 发版",
+  "exportedAt": "2026-09-09T08:00:00Z",
+  "source": {
+    "machineId": "machine-abc",
+    "conversationId": "conv-parent"
+  },
+  "conversations": [
+    {
+      "id": "conv-parent",
+      "title": "0.16.53 发版",
+      "role": "main",
+      "depth": 0,
+      "rounds": [
+        {
+          "n": 1,
+          "atMs": 1757404800000,
+          "items": [
+            {
+              "t": "user",
+              "text": "帮我把发版链路再核一遍",
+              "atMs": 1757404800000
+            },
+            {
+              "t": "tool",
+              "label": "命令",
+              "title": "准备 npm 发版事项",
+              "status": "done"
+            },
+            {
+              "t": "subagent",
+              "text": "四个平台包都在 0.16.53",
+              "label": "子代理 探索",
+              "title": "查清发版链路",
+              "status": "done",
+              "childId": "conv-child"
+            },
+            {
+              "t": "note",
+              "text": "[探索] 已经核完了",
+              "title": "系统提醒"
+            },
+            {
+              "t": "assistant",
+              "text": "四个平台的 latest 都是 0.16.53。"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "conv-child",
+      "title": "查清发版链路",
+      "role": "subagent",
+      "name": "探索",
+      "parentId": "conv-parent",
+      "depth": 1,
+      "rounds": [
+        {
+          "n": 0,
+          "items": [
+            {
+              "t": "assistant",
+              "text": "查完了。"
+            }
+          ]
+        }
+      ],
+      "truncated": 12
+    }
+  ]
+}

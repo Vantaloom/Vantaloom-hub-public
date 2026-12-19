@@ -80,7 +80,10 @@ verify_seed_archive() {
     if [[ -f "$source" ]]; then
       checksum="$(cat "$source.sha256")" || return 1
     else
-      checksum="$(curl -fsSL --max-time 30 "$source.sha256")" || return 1
+      checksum="$(curl -fsSL --max-time 30 "$source.sha256")" || {
+        [[ -n "${3:-}" ]] || return 1
+        checksum="$(curl -fsSL --max-time 30 "$3.sha256")" || return 1
+      }
     fi
   fi
   if command -v sha256sum >/dev/null 2>&1; then
@@ -124,10 +127,11 @@ else
       downloader=$!
       trap 'kill "$downloader" 2>/dev/null || true; exit 1' TERM
       digest_source="${MIRRORS[$i]}"
+      backup_digest=""
       if [[ "$digest_source" == *.tgz ]]; then
         digest_source="https://github.com/Vantaloom/Vantaloom-releases/releases/download/v${VERSION}/${digest_source##*/}"
       fi
-      wait "$downloader" && verify_seed_archive "$cand" "$digest_source" &&
+      wait "$downloader" && verify_seed_archive "$cand" "$digest_source" "$backup_digest" &&
         tar -tzf "$cand" >/dev/null && mv "$cand" "$cand.ready"
     ) &
     pids+=("$!")

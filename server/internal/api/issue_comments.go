@@ -51,7 +51,10 @@ func (s *Server) handleCreateIssueComment(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "回复内容过长（最多 4000 字）"})
 		return
 	}
-	admin, _ := s.store.IsUserAdmin(userID)
+	admin := false
+	if auth.TokenMachineID(r.Context()) == "" {
+		admin, _ = s.store.IsUserAdmin(userID)
+	}
 	comment, err := s.store.CreateIssueComment(issueID, userID, admin, content)
 	if err != nil {
 		if errors.Is(err, store.ErrIssueNotFound) {

@@ -31,6 +31,11 @@ def validate(folder, tag, checksum):
     for name, expected in files.items():
         path = folder / name
         require(path.is_file() and not path.is_symlink() and digest(path) == expected, f"校验失败 {name}")
+        if name.endswith(".sha256"):
+            archive = name.removesuffix(".sha256")
+            fields = path.read_text(encoding="ascii").split()
+            require(archive in files and fields in ([files[archive]], [files[archive], archive]),
+                    f"安装包与摘要不符 {archive}")
     require(manifest["targets"], "清单没有桌面平台")
     for target in manifest["targets"]:
         require(re.fullmatch(r"(windows|linux|darwin)-(amd64|arm64)", target), "平台无效")

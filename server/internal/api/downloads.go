@@ -4,6 +4,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -111,7 +112,8 @@ func (c *downloadsCache) get(ctx context.Context) downloadsInfo {
 	defer cancel()
 	next, _ := c.snapshot()
 	refreshed := false
-	if seeds, err := c.fetchDesktop(fetchCtx); err == nil {
+	if seeds, err := c.fetchDesktop(fetchCtx); err == nil || errors.Is(err, errReleaseNotFound) {
+		next.Version, next.InstallPS1, next.InstallSH = "", "", ""
 		for _, seed := range seeds {
 			next.Version = strings.TrimPrefix(seed.Tag, "v")
 			break
@@ -216,6 +218,8 @@ func (c *downloadsCache) fetchApp(ctx context.Context) (*downloadAsset, *downloa
 	return android, ios, nil
 }
 
+var errReleaseNotFound = errors.New("release not found")
+
 func (c *downloadsCache) getJSON(ctx context.Context, url string, github bool, out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -231,6 +235,9 @@ func (c *downloadsCache) getJSON(ctx context.Context, url string, github bool, o
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return errReleaseNotFound
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
 	}

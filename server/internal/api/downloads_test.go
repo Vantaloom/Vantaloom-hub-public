@@ -73,6 +73,26 @@ func TestLatestDownloadsWithoutRelease(t *testing.T) {
 	}
 }
 
+func TestWithdrawnDesktopReleaseClearsCache(t *testing.T) {
+	var hits atomic.Int32
+	var fail atomic.Bool
+	up := fakeDownloadUpstream(t, &hits, &fail)
+	defer up.Close()
+	c := testDownloadsCache(up.URL)
+	if first := c.get(context.Background()); first.Windows == nil || first.InstallSH == "" {
+		t.Fatal("expected initial release")
+	}
+	gone := httptest.NewServer(http.NotFoundHandler())
+	defer gone.Close()
+	c.githubAPI = gone.URL
+	c.checked = time.Time{}
+	info := c.get(context.Background())
+	if info.Version != "" || len(info.Seeds) != 0 || info.Windows != nil || info.MacOS != nil ||
+		info.InstallPS1 != "" || info.InstallSH != "" {
+		t.Fatalf("withdrawn desktop release still available: %+v", info)
+	}
+}
+
 func TestLatestDownloadsPicksEachPlatform(t *testing.T) {
 	var hits atomic.Int32
 	var fail atomic.Bool

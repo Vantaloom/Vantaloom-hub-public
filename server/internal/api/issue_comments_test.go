@@ -32,6 +32,31 @@ func TestIssueCommentsAndJSONScreenshotUpload(t *testing.T) {
 	}
 	issueID := createOut["issue"].(map[string]any)["id"].(string)
 
+	machineToken, err := auth.GenerateMachineToken(admin.ID, "device-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, err := st.CreateIssueFrom(admin.ID, "device-a", "A", "bug", "device report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := st.CreateIssueFrom(admin.ID, "device-b", "B", "bug", "device report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{issueID, other.ID} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			rec, _ := doAuthedJSON(t, s, method, "/api/issues/"+id+"/comments", machineToken, map[string]any{"content": "reply"})
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("machine %s on another issue got %d", method, rec.Code)
+			}
+		}
+	}
+	rec, out := doAuthedJSON(t, s, http.MethodPost, "/api/issues/"+own.ID+"/comments", machineToken, map[string]any{"content": "reply"})
+	if rec.Code != http.StatusCreated || out["comment"].(map[string]any)["admin"] == true {
+		t.Fatalf("expected ordinary machine comment, got %d %v", rec.Code, out)
+	}
+
 	png, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 	if err != nil {
 		t.Fatal(err)

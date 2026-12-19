@@ -37,14 +37,20 @@ var allowedImageMimes = map[string]bool{
 //
 // An isolated machine (machine token) only reaches the issues it submitted
 // itself — the rest of the account's issues are account data.
-func (s *Server) callerCanAccessIssue(_ context.Context, userID, issueID string) (bool, int) {
-	ownerID, _, err := s.store.GetIssueSubmitter(issueID)
+func (s *Server) callerCanAccessIssue(ctx context.Context, userID, issueID string) (bool, int) {
+	ownerID, submitter, err := s.store.GetIssueSubmitter(issueID)
 	if err != nil {
 		if errors.Is(err, store.ErrIssueNotFound) {
 			return false, http.StatusNotFound
 		}
 		log.Printf("issue owner lookup error: %v", err)
 		return false, http.StatusInternalServerError
+	}
+	if machine := auth.TokenMachineID(ctx); machine != "" {
+		if ownerID != userID || submitter != machine {
+			return false, http.StatusForbidden
+		}
+		return true, http.StatusOK
 	}
 	if ownerID == userID {
 		return true, http.StatusOK
@@ -86,7 +92,13 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 // GET /api/issues — the caller's own issues.
 func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
-	issues, err := s.store.ListIssuesByUser(userID)
+	var issues []models.Issue
+	var err error
+	if machine := auth.TokenMachineID(r.Context()); machine != "" {
+		issues, err = s.store.ListIssuesByMachine(userID, machine)
+	} else {
+		issues, err = s.store.ListIssuesByUser(userID)
+	}
 	if err != nil {
 		log.Printf("list issues error: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})

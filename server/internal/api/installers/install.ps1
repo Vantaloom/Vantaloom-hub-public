@@ -129,17 +129,23 @@ try {
       foreach ($url in $mirrors) {
         $cand = Join-Path $tempDir ("seed-$($jobs.Count)" + [IO.Path]::GetExtension($url))
         $digestUrl = "$url.sha256"
+        $backupDigestUrl = ""
         if ($url.EndsWith(".tgz")) {
           $digestUrl = "https://github.com/Vantaloom/Vantaloom-releases/releases/download/v$Version/seed-win32-$arch-$Version.tgz.sha256"
         }
-        $jobs += Start-Job -ArgumentList $url,$cand,$digestUrl,$ExpectedSha256 -ScriptBlock {
-          param($source,$destination,$digestUrl,$digest)
+        $jobs += Start-Job -ArgumentList $url,$cand,$digestUrl,$ExpectedSha256,$backupDigestUrl -ScriptBlock {
+          param($source,$destination,$digestUrl,$digest,$backupDigestUrl)
           $ErrorActionPreference = "Stop"
           $ProgressPreference = "SilentlyContinue"
           Invoke-WebRequest -Uri $source -OutFile $destination -UseBasicParsing -TimeoutSec 60 -ErrorAction Stop
           if ((Get-Item $destination).Length -gt 1024) {
             if (!$digest) {
-              $digest = ((Invoke-RestMethod -Uri $digestUrl -TimeoutSec 30) -split '\s+')[0]
+              try {
+                $digest = ((Invoke-RestMethod -Uri $digestUrl -TimeoutSec 30) -split '\s+')[0]
+              } catch {
+                if (!$backupDigestUrl) { throw }
+                $digest = ((Invoke-RestMethod -Uri $backupDigestUrl -TimeoutSec 30) -split '\s+')[0]
+              }
             }
             if ($digest -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash $destination).Hash -ne $digest) {
               throw "Invalid seed checksum"

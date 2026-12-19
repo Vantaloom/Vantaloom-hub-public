@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-// 官方渠道（Vantaloom-hub#3/#4）：Hub 自己的模型路由 + 订阅套餐。
+// 官方渠道：Hub 自己的模型路由 + 订阅套餐。
 //
 // 金额一律 int64 micro-USD（1 USD = 1_000_000）；价格是「micro-USD / 百万 token」。
 
@@ -106,7 +106,7 @@ type SubscriptionStatus struct {
 	Expired bool `json:"expired"`
 }
 
-// OfficialJevUpstream 是 jev 官方渠道的一条上游（Vantaloom-hub#7）：以 /systemone 结尾的
+// OfficialJevUpstream 是 jev 官方渠道的一条上游：以 /systemone 结尾的
 // 端点 + 一把密钥。请求在启用的上游之间轮询。APIKey 只写不读。
 type OfficialJevUpstream struct {
 	ID        string `json:"id"`

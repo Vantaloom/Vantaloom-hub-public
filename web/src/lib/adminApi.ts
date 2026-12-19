@@ -1,12 +1,12 @@
-// Real Vantaloom Hub Admin API client (50 endpoints extracted strictly from D:\Projects\Vantaloom-hub\server).
 // Calls real same-origin `/api/admin/*` and `/api/telemetry*` endpoints when deployed on Vantaloom Hub.
-// Falls back cleanly to a type-identical interactive demo state when previewed standalone on Vite dev (`127.0.0.1:5178`).
+// Falls back cleanly to a type-identical interactive demo state when previewed standalone on Vite dev (`192.0.2.1:5178`).
 
 import {
   HubApiError,
   isDemoSession,
   tryHubFetch,
   type Machine,
+  type UsagePoint,
   type User,
 } from "./hubApi"
 
@@ -21,6 +21,7 @@ export interface AdminStats {
 
 export interface AdminMachine extends Machine {
   ownerName: string
+  relayConnected?: boolean
 }
 
 // ── Domain 2: Search Pricing & Channels ─────────────────────────────────────
@@ -64,7 +65,7 @@ export interface SearchChannelTestResult {
   latencyMs: number
   count: number
   query: string
-  sample: SearchChannelSample[]
+  sample?: SearchChannelSample[]
   error?: string
 }
 
@@ -107,6 +108,7 @@ export interface AdminUsageAnalytics {
   byModel: AdminUsageByModel[]
   byChannel: AdminUsageByChannel[]
   byUser: AdminUsageByUser[]
+  daily?: UsagePoint[]
 }
 
 // ── Domain 4: Official Providers, Models & Cloud Preamble ───────────────────
@@ -127,7 +129,7 @@ export interface OfficialProvider {
 export interface UpstreamFetchedModel {
   id: string
   displayName?: string
-  contextK: number
+  contextK?: number
 }
 
 export interface OfficialModelAdmin {
@@ -303,7 +305,7 @@ export interface AdminIssueItem {
 
 // ── Domain 9: Cloud Space Grants & Audit ────────────────────────────────────
 
-export interface CloudSpaceGrantItem {
+export interface CloudSpaceGrantRecord {
   userId: string
   enabled: boolean
   maxSessions: number
@@ -311,6 +313,9 @@ export interface CloudSpaceGrantItem {
   grantedBy?: string
   grantedAt: string
   updatedAt: string
+}
+
+export interface CloudSpaceGrantItem extends CloudSpaceGrantRecord {
   userName: string
   userEmail: string
   activeSessions: number
@@ -386,9 +391,9 @@ const DEFAULT_PREAMBLE =
 const adminDemo = {
   users: [
     {
-      id: "usr_allay_01",
-      name: "Allay",
-      email: "allay@qq.com",
+      id: "usr_demo_01",
+      name: "demo",
+      email: "demo@example.org",
       isAdmin: true,
       createdAt: "2026-08-14T09:30:00Z",
       twoFactorEnabled: true,
@@ -396,7 +401,7 @@ const adminDemo = {
     {
       id: "usr_lin_02",
       name: "林深",
-      email: "linshen@studio.dev",
+      email: "demo@example.org",
       isAdmin: false,
       createdAt: "2026-09-02T11:15:00Z",
       twoFactorEnabled: true,
@@ -404,7 +409,7 @@ const adminDemo = {
     {
       id: "usr_chen_03",
       name: "陈屿",
-      email: "chenyu@vantaloom.cn",
+      email: "demo@example.org",
       isAdmin: false,
       createdAt: "2026-10-08T06:40:00Z",
       twoFactorEnabled: false,
@@ -412,7 +417,7 @@ const adminDemo = {
     {
       id: "usr_mia_04",
       name: "Mia Zhou",
-      email: "mia.zhou@acme.io",
+      email: "demo@example.org",
       isAdmin: false,
       createdAt: "2026-11-01T15:22:00Z",
       twoFactorEnabled: false,
@@ -420,7 +425,7 @@ const adminDemo = {
     {
       id: "usr_kai_05",
       name: "周凯",
-      email: "zhoukai@lab.org",
+      email: "demo@example.org",
       isAdmin: false,
       createdAt: "2026-11-18T08:05:00Z",
       twoFactorEnabled: true,
@@ -432,14 +437,14 @@ const adminDemo = {
   machines: [
     {
       id: "mch_win_01",
-      userId: "usr_allay_01",
-      ownerName: "Allay",
+      userId: "usr_demo_01",
+      ownerName: "demo",
       name: "Studio-Win11-RTX",
       hardwareId: "",
       platform: "windows",
       arch: "amd64",
-      publicIp: "112.96.48.201",
-      localIp: "198.18.1.24",
+      publicIp: "192.0.2.201",
+      localIp: "192.0.2.24",
       status: "online",
       role: "controller",
       isolated: false,
@@ -449,14 +454,14 @@ const adminDemo = {
     },
     {
       id: "mch_mac_02",
-      userId: "usr_allay_01",
-      ownerName: "Allay",
+      userId: "usr_demo_01",
+      ownerName: "demo",
       name: "MacBook-Pro-M4",
       hardwareId: "",
       platform: "darwin",
       arch: "arm64",
-      publicIp: "112.96.48.201",
-      localIp: "198.18.1.38",
+      publicIp: "192.0.2.201",
+      localIp: "192.0.2.38",
       status: "online",
       role: "",
       isolated: false,
@@ -472,8 +477,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "linux",
       arch: "amd64",
-      publicIp: "43.132.19.88",
-      localIp: "198.18.4.12",
+      publicIp: "192.0.2.88",
+      localIp: "192.0.2.12",
       status: "online",
       role: "",
       isolated: false,
@@ -489,8 +494,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "linux",
       arch: "amd64",
-      publicIp: "183.14.22.104",
-      localIp: "198.18.50.11",
+      publicIp: "192.0.2.104",
+      localIp: "192.0.2.11",
       status: "online",
       role: "controller",
       isolated: false,
@@ -506,8 +511,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "darwin",
       arch: "arm64",
-      publicIp: "54.219.81.14",
-      localIp: "198.18.20.9",
+      publicIp: "192.0.2.14",
+      localIp: "192.0.2.9",
       status: "offline",
       role: "",
       isolated: false,
@@ -523,8 +528,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "linux",
       arch: "amd64",
-      publicIp: "120.77.142.31",
-      localIp: "198.18.16.8",
+      publicIp: "192.0.2.31",
+      localIp: "192.0.2.8",
       status: "online",
       role: "",
       isolated: false,
@@ -586,7 +591,7 @@ const adminDemo = {
   ] as AdminPlan[],
 
   billingUsers: new Map<string, AdminBillingUserSummary>([
-    ["usr_allay_01", { userId: "usr_allay_01", balanceMicro: 6_840_000, planId: "plan_pro_30d", expiresAt: isoOffset(19 * 86400_000) }],
+    ["usr_demo_01", { userId: "usr_demo_01", balanceMicro: 6_840_000, planId: "plan_pro_30d", expiresAt: isoOffset(19 * 86400_000) }],
     ["usr_lin_02", { userId: "usr_lin_02", balanceMicro: 24_500_000, planId: "plan_max_30d", expiresAt: isoOffset(26 * 86400_000) }],
     ["usr_chen_03", { userId: "usr_chen_03", balanceMicro: 3_200_000, planId: "plan_lite_30d", expiresAt: isoOffset(8 * 86400_000) }],
     ["usr_mia_04", { userId: "usr_mia_04", balanceMicro: 12_000_000 }],
@@ -609,7 +614,7 @@ const adminDemo = {
         name: "内置 Grok 搜索",
         provider: "tavily",
         providerLabel: "Tavily 格式",
-        endpoint: "https://search-edge.vantaloom.dev/v1/search",
+        endpoint: "https://search-edge.example.org/v1/search",
         keyHint: "••••9f0a",
         active: false,
         builtin: true,
@@ -747,7 +752,7 @@ const adminDemo = {
     upstreams: [
       {
         id: "jev_up_sg",
-        baseUrl: "https://sg-edge.jev.vantaloom.dev/api/systemone",
+        baseUrl: "https://sg-edge.jev.example.org/api/systemone",
         apiKeySet: true,
         keyHint: "…8b21",
         enabled: true,
@@ -757,7 +762,7 @@ const adminDemo = {
       },
       {
         id: "jev_up_jp",
-        baseUrl: "https://jp-backup.jev.vantaloom.dev/api/systemone",
+        baseUrl: "https://jp-backup.jev.example.org/api/systemone",
         apiKeySet: true,
         keyHint: "…3f9e",
         enabled: true,
@@ -775,7 +780,7 @@ const adminDemo = {
       planId: "plan_pro_30d",
       valueMicro: 0,
       batch: "2026-11-launch",
-      createdBy: "usr_allay_01",
+      createdBy: "usr_demo_01",
       createdAt: isoOffset(-2 * 86400_000),
       redeemedBy: null,
       redeemedAt: null,
@@ -786,7 +791,7 @@ const adminDemo = {
       planId: "plan_pro_30d",
       valueMicro: 0,
       batch: "2026-11-launch",
-      createdBy: "usr_allay_01",
+      createdBy: "usr_demo_01",
       createdAt: isoOffset(-2 * 86400_000),
       redeemedBy: "usr_kai_05",
       redeemedAt: isoOffset(-18 * 3600_000),
@@ -796,7 +801,7 @@ const adminDemo = {
       kind: "balance",
       valueMicro: 10_000_000,
       batch: "vip-credit-nov",
-      createdBy: "usr_allay_01",
+      createdBy: "usr_demo_01",
       createdAt: isoOffset(-5 * 86400_000),
       redeemedBy: null,
       redeemedAt: null,
@@ -806,7 +811,7 @@ const adminDemo = {
       kind: "balance",
       valueMicro: 5_000_000,
       batch: "vip-credit-nov",
-      createdBy: "usr_allay_01",
+      createdBy: "usr_demo_01",
       createdAt: isoOffset(-5 * 86400_000),
       redeemedBy: "usr_chen_03",
       redeemedAt: isoOffset(-3 * 86400_000),
@@ -817,7 +822,7 @@ const adminDemo = {
     {
       id: "aud_b_01",
       at: isoOffset(-45 * 60_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "plan-grant",
       targetUser: "usr_lin_02",
       detail: "plan=plan_max_30d cycles=1 note=核心内测协作续期",
@@ -825,7 +830,7 @@ const adminDemo = {
     {
       id: "aud_b_02",
       at: isoOffset(-4 * 3600_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "balance-adjust",
       targetUser: "usr_mia_04",
       detail: "delta=+$12.00 note=企业试用额度补发",
@@ -833,7 +838,7 @@ const adminDemo = {
     {
       id: "aud_b_03",
       at: isoOffset(-26 * 3600_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "jev-config",
       targetUser: "",
       detail: "price=$1.50/M upstreams=2 model=systemone-v2-fast",
@@ -841,7 +846,7 @@ const adminDemo = {
     {
       id: "aud_b_04",
       at: isoOffset(-3 * 86400_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "plan-update",
       targetUser: "",
       detail: "plan=plan_pro_30d 5h=$15 7d=$120 listed=true",
@@ -850,15 +855,15 @@ const adminDemo = {
 
   cloudGrants: [
     {
-      userId: "usr_allay_01",
+      userId: "usr_demo_01",
       enabled: true,
       maxSessions: 3,
       expiresAt: isoOffset(24 * 86400_000),
-      grantedBy: "usr_allay_01",
+      grantedBy: "usr_demo_01",
       grantedAt: "2026-08-20T10:00:00Z",
       updatedAt: isoOffset(-2 * 86400_000),
-      userName: "Allay",
-      userEmail: "allay@qq.com",
+      userName: "demo",
+      userEmail: "demo@example.org",
       activeSessions: 1,
     },
     {
@@ -866,22 +871,22 @@ const adminDemo = {
       enabled: true,
       maxSessions: 2,
       expiresAt: isoOffset(40 * 86400_000),
-      grantedBy: "usr_allay_01",
+      grantedBy: "usr_demo_01",
       grantedAt: "2026-09-12T08:30:00Z",
       updatedAt: isoOffset(-5 * 86400_000),
       userName: "林深",
-      userEmail: "linshen@studio.dev",
+      userEmail: "demo@example.org",
       activeSessions: 1,
     },
     {
       userId: "usr_chen_03",
       enabled: false,
       maxSessions: 1,
-      grantedBy: "usr_allay_01",
+      grantedBy: "usr_demo_01",
       grantedAt: "2026-10-15T09:00:00Z",
       updatedAt: isoOffset(-9 * 86400_000),
       userName: "陈屿",
-      userEmail: "chenyu@vantaloom.cn",
+      userEmail: "demo@example.org",
       activeSessions: 0,
     },
   ] as CloudSpaceGrantItem[],
@@ -890,11 +895,11 @@ const adminDemo = {
     {
       id: "aud_c_01",
       at: isoOffset(-28 * 60_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "session-open",
-      targetUser: "usr_allay_01",
+      targetUser: "usr_demo_01",
       targetMachine: "mch_win_01",
-      detail: "ttl=2h gateway=space.vantaloom.dev",
+      detail: "ttl=2h gateway=space.example.org",
     },
     {
       id: "aud_c_02",
@@ -908,7 +913,7 @@ const adminDemo = {
     {
       id: "aud_c_03",
       at: isoOffset(-9 * 86400_000),
-      actorId: "usr_allay_01",
+      actorId: "usr_demo_01",
       action: "revoke-grant",
       targetUser: "usr_chen_03",
       detail: '{"maxSessions":1,"expiresAt":""}',
@@ -1001,7 +1006,7 @@ const adminDemo = {
       fallbackPath: "official:claude-sonnet-4-6 -> retry-backoff",
       occurredAt: isoOffset(-22 * 60_000),
       receivedAt: isoOffset(-21 * 60_000),
-      clientIpCoarse: "112.96.48.0/24",
+      clientIpCoarse: "192.0.2.0/24",
     },
     {
       id: "tel_902",
@@ -1022,7 +1027,7 @@ const adminDemo = {
       fallbackPath: "relay -> reconnect",
       occurredAt: isoOffset(-3 * 3600_000),
       receivedAt: isoOffset(-3 * 3600_000 + 2000),
-      clientIpCoarse: "43.132.19.0/24",
+      clientIpCoarse: "192.0.2.0/24",
     },
     {
       id: "tel_903",
@@ -1043,7 +1048,7 @@ const adminDemo = {
       fallbackPath: "direct -> abort",
       occurredAt: isoOffset(-11 * 3600_000),
       receivedAt: isoOffset(-11 * 3600_000 + 3000),
-      clientIpCoarse: "183.14.22.0/24",
+      clientIpCoarse: "192.0.2.0/24",
     },
     {
       id: "tel_904",
@@ -1057,14 +1062,14 @@ const adminDemo = {
       tz: "Asia/Shanghai",
       network: { dnsMs: 42, tlsMs: 210, cellular: true, activePath: "relay" },
       providerName: "Hub Signaling",
-      providerHost: "hub.vantaloom.dev",
+      providerHost: "hub.example.org",
       statusCode: 0,
       errorKind: "ice_timeout",
       message: "UDP hole punch timed out under carrier symmetric NAT; seamlessly promoted to Hub relay",
       fallbackPath: "p2p -> relay",
       occurredAt: isoOffset(-29 * 3600_000),
       receivedAt: isoOffset(-29 * 3600_000 + 1500),
-      clientIpCoarse: "223.104.64.0/24",
+      clientIpCoarse: "192.0.2.0/24",
     },
   ] as TelemetryReport[],
 }
@@ -1078,8 +1083,8 @@ const adminDemo = {
       p2p: { available: true, active: 1 },
       relay: { available: true, active: 0 },
       links: [
-        { peer: "MacBook-Pro-M4", path: "direct", via: "198.18.1.38:44312" },
-        { peer: "Pixel-9-Pro", path: "punch", via: "112.96.48.201:51820" },
+        { peer: "MacBook-Pro-M4", path: "direct", via: "192.0.2.38:44312" },
+        { peer: "Pixel-9-Pro", path: "punch", via: "192.0.2.201:51820" },
       ],
     },
     mch_mac_02: {
@@ -1087,7 +1092,7 @@ const adminDemo = {
       p2p: { available: true, active: 0 },
       relay: { available: true, active: 1 },
       links: [
-        { peer: "Studio-Win11-RTX", path: "direct", via: "198.18.1.24:44310" },
+        { peer: "Studio-Win11-RTX", path: "direct", via: "192.0.2.24:44310" },
         { peer: "Cloud-Space-Gateway", path: "relay", via: "hk-relay-01" },
       ],
     },
@@ -1096,7 +1101,7 @@ const adminDemo = {
       p2p: { available: true, active: 2 },
       relay: { available: true, active: 1 },
       links: [
-        { peer: "Lin-MacBook-M3", path: "punch", via: "43.132.19.88:49210" },
+        { peer: "Lin-MacBook-M3", path: "punch", via: "192.0.2.88:49210" },
         { peer: "Lin-DevBox-SH", path: "relay", via: "sg-relay-02" },
       ],
     },
@@ -1104,13 +1109,13 @@ const adminDemo = {
       direct: { available: true, active: 1 },
       p2p: { available: true, active: 0 },
       relay: { available: true, active: 0 },
-      links: [{ peer: "Chen-iPad-Bridge", path: "direct", via: "198.18.50.19:44310" }],
+      links: [{ peer: "Chen-iPad-Bridge", path: "direct", via: "192.0.2.19:44310" }],
     },
     mch_kai_06: {
       direct: { available: true, active: 1 },
       p2p: { available: true, active: 1 },
       relay: { available: true, active: 0 },
-      links: [{ peer: "Kai-Laptop-Win", path: "punch", via: "120.77.142.31:52011" }],
+      links: [{ peer: "Kai-Laptop-Win", path: "punch", via: "192.0.2.31:52011" }],
     },
   }
   for (const m of adminDemo.machines) {
@@ -1126,8 +1131,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "darwin",
       arch: "arm64",
-      publicIp: "116.228.44.91",
-      localIp: "198.18.31.18",
+      publicIp: "192.0.2.91",
+      localIp: "192.0.2.18",
       status: "online",
       role: "controller",
       isolated: false,
@@ -1139,8 +1144,8 @@ const adminDemo = {
         p2p: { available: true, active: 1 },
         relay: { available: true, active: 0 },
         links: [
-          { peer: "Build-Ubuntu-HK01", path: "punch", via: "43.132.19.88:49210" },
-          { peer: "Lin-DevBox-SH", path: "direct", via: "198.18.31.42:44310" },
+          { peer: "Build-Ubuntu-HK01", path: "punch", via: "192.0.2.88:49210" },
+          { peer: "Lin-DevBox-SH", path: "direct", via: "192.0.2.42:44310" },
         ],
       },
     },
@@ -1152,8 +1157,8 @@ const adminDemo = {
       hardwareId: "",
       platform: "windows",
       arch: "amd64",
-      publicIp: "116.228.44.91",
-      localIp: "198.18.31.42",
+      publicIp: "192.0.2.91",
+      localIp: "192.0.2.42",
       status: "offline",
       role: "",
       isolated: false,
@@ -1164,37 +1169,37 @@ const adminDemo = {
   )
 
   const extraPeople: Array<[string, string]> = [
-    ["沈墨", "shenmo@craft.io"],
-    ["顾宁", "guning@byteworks.cn"],
-    ["陆泽", "luze@cloudlab.dev"],
-    ["许晴", "xuqing@designhub.co"],
-    ["江川", "jiangchuan@infra.net"],
-    ["唐越", "tangyue@openmesh.org"],
-    ["苏禾", "suhe@vantaloom.cn"],
-    ["宋明远", "songmy@kernel.dev"],
-    ["梁知行", "liangzx@atelier.io"],
-    ["韩星", "hanxing@synth.ai"],
-    ["叶澜", "yelan@matrix.cn"],
-    ["程远", "chengyuan@opsgrid.dev"],
-    ["温言", "wenyan@studio9.co"],
-    ["杜衡", "duheng@tensor.org"],
-    ["白鹭", "bailu@nebula.dev"],
-    ["赵清扬", "zhaoqy@hyperion.cn"],
-    ["吴迪", "wudi@fastedge.io"],
-    ["孙策", "sunce@pipeline.dev"],
-    ["方舟", "fangzhou@arklab.cn"],
-    ["Alex Rivera", "alex.r@northstar.dev"],
-    ["Hannah Park", "hannah.p@seoultech.io"],
-    ["Kenji Sato", "kenji.s@tokyoai.jp"],
-    ["Lucas Weber", "lucas.w@berlinmesh.de"],
-    ["Elena Rostova", "elena.r@vortex.dev"],
-    ["Marcus Vance", "marcus.v@foundry.io"],
-    ["Nadia Lin", "nadia.l@singapore.dev"],
-    ["季然", "jiran@flux.cn"],
-    ["孟凡", "mengfan@buildkit.dev"],
-    ["严峻", "yanjun@secops.org"],
-    ["秦川", "qinchuan@vector.cn"],
-    ["何煦", "hexu@prism.dev"],
+    ["沈墨", "demo@example.org"],
+    ["顾宁", "demo@example.org"],
+    ["陆泽", "demo@example.org"],
+    ["许晴", "demo@example.org"],
+    ["江川", "demo@example.org"],
+    ["唐越", "demo@example.org"],
+    ["苏禾", "demo@example.org"],
+    ["宋明远", "demo@example.org"],
+    ["梁知行", "demo@example.org"],
+    ["韩星", "demo@example.org"],
+    ["叶澜", "demo@example.org"],
+    ["程远", "demo@example.org"],
+    ["温言", "demo@example.org"],
+    ["杜衡", "demo@example.org"],
+    ["白鹭", "demo@example.org"],
+    ["赵清扬", "demo@example.org"],
+    ["吴迪", "demo@example.org"],
+    ["孙策", "demo@example.org"],
+    ["方舟", "demo@example.org"],
+    ["Alex Rivera", "demo@example.org"],
+    ["Hannah Park", "demo@example.org"],
+    ["Kenji Sato", "demo@example.org"],
+    ["Lucas Weber", "demo@example.org"],
+    ["Elena Rostova", "demo@example.org"],
+    ["Marcus Vance", "demo@example.org"],
+    ["Nadia Lin", "demo@example.org"],
+    ["季然", "demo@example.org"],
+    ["孟凡", "demo@example.org"],
+    ["严峻", "demo@example.org"],
+    ["秦川", "demo@example.org"],
+    ["何煦", "demo@example.org"],
   ]
 
   const platforms: Array<["windows" | "darwin" | "linux" | "android", string, string]> = [
@@ -1237,7 +1242,7 @@ const adminDemo = {
         enabled: idx % 8 !== 0,
         maxSessions: (idx % 3) + 1,
         expiresAt: isoOffset(30 * 86400_000),
-        grantedBy: "usr_allay_01",
+        grantedBy: "usr_demo_01",
         grantedAt: isoOffset(-20 * 86400_000),
         updatedAt: isoOffset(-3 * 86400_000),
         userName: name,
@@ -1335,7 +1340,7 @@ const adminDemo = {
     },
     {
       providerName: "Hub Signaling",
-      providerHost: "hub.vantaloom.dev",
+      providerHost: "hub.example.org",
       statusCode: 0,
       errorKind: "ice_timeout",
       message: "STUN/ICE negotiation exceeded 4500ms on corporate firewall; promoted to sg-relay-02",
@@ -1346,7 +1351,7 @@ const adminDemo = {
     },
     {
       providerName: "CloudBridge Tunnel",
-      providerHost: "space.vantaloom.dev",
+      providerHost: "space.example.org",
       statusCode: 504,
       errorKind: "tunnel_heartbeat_lost",
       message: "host machine woke from sleep; cloudbridge tunnel re-established after 3.8s",
@@ -1357,7 +1362,7 @@ const adminDemo = {
     },
     {
       providerName: "Jev SystemOne SG",
-      providerHost: "sg-edge.jev.vantaloom.dev",
+      providerHost: "sg-edge.jev.example.org",
       statusCode: 504,
       errorKind: "gateway_timeout",
       message: "primary SG node exceeded 30s probe threshold; failed over to jp-backup node",
@@ -1403,7 +1408,7 @@ function pushBillingAudit(action: string, targetUser: string, detail: string) {
   adminDemo.billingAudit.unshift({
     id: `aud_b_${Date.now().toString(36)}`,
     at: new Date().toISOString(),
-    actorId: "usr_allay_01",
+    actorId: "usr_demo_01",
     action,
     targetUser,
     detail,
@@ -1414,7 +1419,7 @@ function pushCloudAudit(action: string, targetUser: string, detail: string) {
   adminDemo.cloudAudit.unshift({
     id: `aud_c_${Date.now().toString(36)}`,
     at: new Date().toISOString(),
-    actorId: "usr_allay_01",
+    actorId: "usr_demo_01",
     action,
     targetUser,
     detail,
@@ -1497,8 +1502,8 @@ function getDemoUsageAnalytics(range: "24h" | "7d" | "30d"): AdminUsageAnalytics
       totalTokens: scale(302_000_000),
     },
     {
-      userId: "usr_allay_01",
-      userName: "Allay",
+      userId: "usr_demo_01",
+      userName: "demo",
       requests: scale(940),
       failures: scale(9),
       costMicro: scale(64_200_000),
@@ -1540,7 +1545,18 @@ function getDemoUsageAnalytics(range: "24h" | "7d" | "30d"): AdminUsageAnalytics
     { requests: 0, failures: 0, costMicro: 0, totalTokens: 0 },
   )
 
-  return { totals, byModel, byChannel, byUser }
+  const days = range === "24h" ? 2 : range === "7d" ? 7 : 14
+  const daily: UsagePoint[] = Array.from({ length: days }, (_, idx) => {
+    const f = 0.65 + ((idx * 7) % 5) * 0.14
+    return {
+      time: new Date(Date.now() - (days - 1 - idx) * 86400_000).toISOString().slice(0, 10),
+      requests: Math.round((totals.requests / days) * f),
+      costMicro: Math.round((totals.costMicro / days) * f),
+      totalTokens: Math.round((totals.totalTokens / days) * f),
+    }
+  })
+
+  return { totals, byModel, byChannel, byUser, daily }
 }
 
 // ── API Functions: Domain 1 (Overview, Users, Machines) ─────────────────────
@@ -1810,7 +1826,7 @@ export async function testAdminSearchChannel(input: {
     sample: [
       {
         title: "Vantaloom 跨端多智能体工作区发布新版 P2P 路由",
-        url: "https://vantaloom.dev/docs/network-routing",
+        url: "https://example.org/docs/network-routing",
         content: "通过直连、P2P 穿透与中继三级优先级策略，显著降低多机协作与远端工具调用延迟…",
       },
       {
@@ -1899,7 +1915,7 @@ export async function generateAdminRedemptionCodes(input: {
       planId: input.kind === "plan" ? input.planId : undefined,
       valueMicro: input.kind === "plan" ? 0 : input.valueMicro ?? 0,
       batch: input.batch?.trim() ?? "",
-      createdBy: "usr_allay_01",
+      createdBy: "usr_demo_01",
       createdAt: nowIso,
       redeemedBy: null,
       redeemedAt: null,
@@ -2528,11 +2544,11 @@ export async function fetchAdminCloudGrants(): Promise<CloudSpaceGrantItem[]> {
 export async function saveAdminCloudGrant(
   userId: string,
   input: { enabled: boolean; maxSessions: number; expiresAt?: string | null },
-): Promise<CloudSpaceGrantItem> {
+): Promise<CloudSpaceGrantRecord> {
   const maxSessions = Math.max(1, Math.round(input.maxSessions || 1))
   const cleanExp = input.expiresAt?.trim() || ""
   if (!isDemoSession()) {
-    const res = await tryHubFetch<{ status: string; grant: CloudSpaceGrantItem }>(
+    const res = await tryHubFetch<{ status: string; grant: CloudSpaceGrantRecord }>(
       `/api/admin/cloud-space/grants/${encodeURIComponent(userId)}`,
       {
         method: "PUT",
@@ -2559,7 +2575,7 @@ export async function saveAdminCloudGrant(
       enabled: input.enabled,
       maxSessions,
       expiresAt: cleanExp || undefined,
-      grantedBy: "usr_allay_01",
+      grantedBy: "usr_demo_01",
       grantedAt: ts,
       updatedAt: ts,
       userName: user.name,
@@ -2641,7 +2657,7 @@ export async function fetchAdminTelemetryById(id: string): Promise<TelemetryRepo
 // Aggregates real `usage_records` latency, TTFT, TPS, success rate, and 60-point health history per model channel.
 
 export type ChannelSlaStatus = "operational" | "degraded" | "outage"
-export type ChannelSlaBucketState = "ok" | "degraded" | "down"
+export type ChannelSlaBucketState = "ok" | "degraded" | "down" | "idle"
 
 export interface ChannelSlaItem {
   id: string
@@ -2660,6 +2676,9 @@ export interface ChannelSlaItem {
   successRate1hPct: number
   firstTokenP50Sec: number
   samples1h: number
+  samples7d?: number
+  sampleWindow?: "1h" | "24h" | "7d" | "none"
+  nonStreaming?: boolean
   history60: ChannelSlaBucketState[] // oldest (PAST) -> newest (NOW)
 }
 
@@ -2770,7 +2789,7 @@ export async function fetchAdminChannelSla(): Promise<{ channels: ChannelSlaItem
   if (!isDemoSession()) {
     const res = await tryHubFetch<{ channels: ChannelSlaItem[] }>("/api/admin/channels/sla", { method: "GET" }, true)
     if (res.ok) return { channels: res.data.channels ?? [], live: true }
-    if (!res.offline && res.error.status !== 404) throw res.error
+    if (!res.offline) throw res.error
   }
   const sorted = structuredClone(DEMO_CHANNEL_SLA).sort(
     (a, b) => a.availability7dPct - b.availability7dPct || a.successRate1hPct - b.successRate1hPct,
@@ -2840,7 +2859,7 @@ export async function fetchAdminUserRelayCloudAnalytics(
       true,
     )
     if (res.ok) return res.data
-    if (!res.offline && res.error.status !== 404) throw res.error
+    if (!res.offline) throw res.error
   }
 
   const seed = hashUserId(userId)
@@ -2994,7 +3013,7 @@ export async function fetchAdminUserSecurityLogs(userId: string): Promise<UserSe
       true,
     )
     if (res.ok) return res.data
-    if (!res.offline && res.error.status !== 404) throw res.error
+    if (!res.offline) throw res.error
   }
 
   const seed = hashUserId(userId)

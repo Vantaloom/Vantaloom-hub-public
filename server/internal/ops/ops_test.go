@@ -18,7 +18,6 @@ import (
 	"github.com/vantaloom/hub/internal/auth"
 	"github.com/vantaloom/hub/internal/mailer"
 	"github.com/vantaloom/hub/internal/npmmirror"
-	"github.com/vantaloom/hub/internal/relay"
 	"github.com/vantaloom/hub/internal/signaling"
 	"github.com/vantaloom/hub/internal/store"
 )
@@ -128,7 +127,7 @@ func TestOps_2FAFlowHotListenerRebindAndAdminRescue(t *testing.T) {
 	})
 
 	sig := signaling.NewServer()
-	apiSrv := api.NewServer(st, sig, relay.NewServer(""), tmp, tmp, "", "")
+	apiSrv := api.NewServer(st, sig, nil, tmp, tmp, "", "")
 
 	pubMgr := NewPublicListenerManager(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -290,7 +289,7 @@ func TestOps_BuiltInSMTPAndNpmMirrorConfig(t *testing.T) {
 	}
 	defer st.Close()
 
-	apiSrv := api.NewServer(st, signaling.NewServer(), relay.NewServer(""), tmp, tmp, "", "")
+	apiSrv := api.NewServer(st, signaling.NewServer(), nil, tmp, tmp, "", "")
 	cfg := DefaultRuntimeConfig()
 	if cfg.NpmMirror.Enabled {
 		t.Fatal("cfg.NpmMirror.Enabled must default to false")

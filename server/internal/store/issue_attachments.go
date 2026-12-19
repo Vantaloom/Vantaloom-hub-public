@@ -11,7 +11,7 @@ import (
 // ErrAttachmentNotFound is returned when an issue-attachment id doesn't exist.
 var ErrAttachmentNotFound = errors.New("issue attachment not found")
 
-// 问题上报的文本附件（2026-10，#187）：小助手排错时把「近期对话 / 工具报错 /
+// 问题上报的文本附件：小助手排错时把「近期对话 / 工具报错 /
 // 初步排查」导出成文本随报告上传。图片仍走 issue_images；这里只放文本。
 func (s *Store) migrateIssueAttachments() error {
 	// 提交它的机器（机器令牌提交时非空）；旧行为空。

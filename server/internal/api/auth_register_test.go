@@ -17,7 +17,7 @@ import (
 	"github.com/vantaloom/hub/internal/store"
 )
 
-// 注册 / 登录加固的端到端闸门（Vantaloom-hub#1）：真的 store、真的路由，发信换成记录器。
+// 注册 / 登录加固的端到端闸门：真的 store、真的路由，发信换成记录器。
 
 type recordingMailer struct {
 	mu   sync.Mutex
@@ -99,6 +99,21 @@ func seedFirstUser(t *testing.T, st *store.Store) {
 	hash, _ := auth.HashPassword("admin-password")
 	if _, err := st.CreateUser("admin", "owner@qq.com", hash); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClosedRegistrationIncludesFirstAccount(t *testing.T) {
+	s, st := newRegisterTestServer(t, nil)
+	s.SetRuntimeAuthPolicy(false, false)
+	body := map[string]string{"name": "me", "email": "new@qq.com", "password": "12345678"}
+	for _, path := range []string{"/api/auth/register/code", "/api/auth/register"} {
+		rec, out := postJSON(t, s, path, body)
+		if rec.Code != http.StatusServiceUnavailable || out["code"] != "registration_unavailable" {
+			t.Fatalf("%s: got HTTP %d, want registration_unavailable", path, rec.Code)
+		}
+	}
+	if count, err := st.CountUsers(); err != nil || count != 0 {
+		t.Fatalf("closed registration: users=%d, err=%v", count, err)
 	}
 }
 

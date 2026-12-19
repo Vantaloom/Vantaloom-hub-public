@@ -19,7 +19,7 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// 注册 / 登录（2026-10-18 加固，见 Vantaloom-hub#1）。
+// 注册 / 登录。
 //
 // 注册 = 先 POST /api/auth/register/code 拿邮箱验证码，再 POST /api/auth/register 带上它。
 // 三条不变量：
@@ -82,10 +82,6 @@ func (s *Server) emailVerificationRequired() (required bool, bootstrap bool, reg
 	open := s.registrationOpen
 	s.policyMu.RUnlock()
 	if !open {
-		// 即使关闭开放注册，全站还没有任何用户时仍允许创建第一个引导账号（也可由运维台开启后再建）。
-		if n, err := s.store.CountUsers(); err == nil && n == 0 {
-			return false, true, true
-		}
 		return false, false, false
 	}
 	if !ve {

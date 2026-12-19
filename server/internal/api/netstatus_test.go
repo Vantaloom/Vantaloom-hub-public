@@ -67,18 +67,3 @@ func TestHeartbeatStoresNetStatus(t *testing.T) {
 		t.Fatal("别人的机器 id 不该被写进概况")
 	}
 }
-
-// 连接偏好变没变：只看 connection 那一段，键顺序无关。
-func TestConnectionPrefsBlob(t *testing.T) {
-	a := connectionPrefsBlob(`{"theme":"dark","connection":{"relay":false,"direct":true}}`)
-	b := connectionPrefsBlob(`{"connection":{"direct":true,"relay":false},"theme":"light"}`)
-	if a == "" || a != b {
-		t.Fatalf("同样的连接偏好应判为相同：%q vs %q", a, b)
-	}
-	if a == connectionPrefsBlob(`{"connection":{"direct":true,"relay":true}}`) {
-		t.Fatal("开关变了应判为不同")
-	}
-	if connectionPrefsBlob("") != "" || connectionPrefsBlob(`{"theme":"x"}`) != "" {
-		t.Fatal("没有 connection 段时为空")
-	}
-}

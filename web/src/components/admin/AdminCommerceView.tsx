@@ -150,13 +150,13 @@ export function AdminCommerceView({ refreshKey }: { refreshKey: number }) {
     ])
     setPlans(pRes.plans)
     setActiveCounts(pRes.activeCounts)
-    if (!genPlanId && pRes.plans[0]) setGenPlanId(pRes.plans[0].id)
+    setGenPlanId((cur) => cur || pRes.plans[0]?.id || "")
     setCodes(cList)
     setSearchPriceMicro(sPrice)
     setSearchPriceInput(String(sPrice))
     setSearchPayload(sChan)
     setAuditEntries(bAud)
-  }, [codeUsedFilter, genPlanId])
+  }, [codeUsedFilter])
 
   useEffect(() => {
     void loadAll()
@@ -183,6 +183,26 @@ export function AdminCommerceView({ refreshKey }: { refreshKey: number }) {
     () => filteredCodes.slice((safeCodePage - 1) * PAGE_SIZE, safeCodePage * PAGE_SIZE),
     [filteredCodes, safeCodePage],
   )
+
+  const auditActionOptions = useMemo(() => {
+    const known = new Set<string>([
+      "balance-adjust",
+      "plan-grant",
+      "plan-create",
+      "plan-update",
+      "plan-delete",
+      "plan-reset-7d",
+      "jev-config",
+      "text-set",
+    ])
+    for (const e of auditEntries) {
+      if (e.action) known.add(e.action)
+    }
+    return [
+      { value: "all", label: t("All actions", "全部操作类型") },
+      ...Array.from(known).map((a) => ({ value: a, label: a })),
+    ]
+  }, [auditEntries, t])
 
   const filteredAudit = useMemo(() => {
     const q = auditQuery.trim().toLowerCase()
@@ -959,7 +979,7 @@ export function AdminCommerceView({ refreshKey }: { refreshKey: number }) {
                                       : testHit.error || t("Test failed", "探测失败")}
                                   </p>
                                   {testHit.ok &&
-                                    testHit.sample.slice(0, 2).map((s, i) => (
+                                    (testHit.sample ?? []).slice(0, 2).map((s, i) => (
                                       <p key={i} className="mt-1 truncate text-[11.5px] text-[#52525b]">
                                         · {s.title}
                                       </p>
@@ -995,16 +1015,7 @@ export function AdminCommerceView({ refreshKey }: { refreshKey: number }) {
                   setAuditActionFilter(v)
                   setAuditPage(1)
                 }}
-                options={[
-                  { value: "all", label: t("All actions", "全部操作类型") },
-                  { value: "balance-adjust", label: "balance-adjust" },
-                  { value: "plan-grant", label: "plan-grant" },
-                  { value: "plan-create", label: "plan-create" },
-                  { value: "plan-update", label: "plan-update" },
-                  { value: "plan-reset-7d", label: "plan-reset-7d" },
-                  { value: "jev-config", label: "jev-config" },
-                  { value: "text-set", label: "text-set" },
-                ]}
+                options={auditActionOptions}
               />
               <label className="flex h-8.5 min-w-[180px] flex-1 items-center rounded-[10px] border border-black/[0.08] bg-white px-2.5 text-[12px] focus-within:border-black/25 sm:w-[230px] sm:flex-none">
                 <Search className="mr-1.5 h-3.5 w-3.5 shrink-0 text-[#9a9aa0]" />

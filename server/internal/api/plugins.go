@@ -1,13 +1,7 @@
 package api
 
 import (
-	"archive/zip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -97,6 +91,18 @@ type pluginCatalogItem struct {
 	// Shareable = 清单声明了可跨机共享。
 	Shareable bool `json:"shareable,omitempty"`
 
+	// v3 全栈包扩展元数据（SIGNATURE.json、开源主仓链接与 frontend 入口，缺席时不输出，保持向后兼容）。
+	Official          bool              `json:"official,omitempty"`
+	License           string            `json:"license,omitempty"`
+	RepositoryURL     string            `json:"repositoryUrl,omitempty"`
+	ReleaseTag        string            `json:"releaseTag,omitempty"`
+	PlatformAssets    map[string]string `json:"platformAssets,omitempty"`
+	PlatformSHA256    map[string]string `json:"platformSha256,omitempty"`
+	Ed25519Signature  string            `json:"ed25519Signature,omitempty"`
+	SignerPublicKey   string            `json:"signerPublicKey,omitempty"`
+	FrontendEntry     string            `json:"frontendEntry,omitempty"`
+	StyleEntry        string            `json:"styleEntry,omitempty"`
+
 	// Warning 不为空 = 包能装，但市场元数据（market.json）有问题。
 	Warning string `json:"warning,omitempty"`
 
@@ -141,8 +147,8 @@ type vtlxManifest struct {
 	Author         string                     `json:"author"`
 	Runtime        string                     `json:"runtime"`
 	MinHostVersion string                     `json:"minHostVersion"`
-	Permissions    map[string]json.RawMessage `json:"permissions"`
-	Contributes    map[string]json.RawMessage `json:"contributes"`
+	Permissions    json.RawMessage `json:"permissions"`
+	Contributes    json.RawMessage `json:"contributes"`
 	Tools          []struct {
 		Name string `json:"name"`
 		Risk string `json:"risk"`
@@ -152,6 +158,10 @@ type vtlxManifest struct {
 		Shareable bool `json:"shareable"`
 	} `json:"sharing"`
 	Shareable bool `json:"shareable"`
+	Frontend  *struct {
+		Entry string `json:"entry"`
+		CSS   string `json:"css"`
+	} `json:"frontend"`
 	Views []struct {
 		ID    string `json:"id"`
 		Title string `json:"title"`
@@ -237,10 +247,25 @@ func isVtlxName(name string) bool {
 	return strings.TrimSuffix(name, ".vtlx") != ""
 }
 
-// buildPluginCatalog 扫描托管目录，为每个 .vtlx 派生一条索引。
-// 目录不存在/读不了 → 空目录（与 skills 一致：没放插件不是错误）。
+// buildPluginCatalog 合并 Vantaloom-plugins 开源索引条目与托管目录中的 .vtlx 包。
 func (s *Server) buildPluginCatalog(baseURL string) []pluginCatalogItem {
-	return s.buildCatalogFrom(s.pluginsDir, baseURL+"/api/plugins/")
+	localItems := dedupValidPlatformSiblings(s.buildCatalogFrom(s.pluginsDir, baseURL+"/api/plugins/"))
+	regItems := s.loadOpenSourceRegistryCatalog()
+	if len(regItems) == 0 {
+		return localItems
+	}
+	seen := make(map[string]bool, len(regItems))
+	out := make([]pluginCatalogItem, 0, len(regItems)+len(localItems))
+	for _, it := range regItems {
+		seen[it.ID] = true
+		out = append(out, it)
+	}
+	for _, it := range localItems {
+		if !seen[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 // examplesDir 是示例插件的托管目录：官方插件目录下的 examples/ 子目录。
@@ -355,14 +380,26 @@ func derivePluginItem(path, name string, size int64, modTime time.Time) pluginCa
 	item.Author = m.Author
 	item.Runtime = m.Runtime
 	item.MinHostVersion = m.MinHostVersion
-	item.Permissions = declaredKeys(m.Permissions)
-	item.Contributes = declaredKeys(m.Contributes)
-	if len(m.Permissions) > 0 {
-		if perms, err := json.Marshal(m.Permissions); err == nil {
-			item.PermissionDetails = perms
-		}
+	item.Permissions = parseManifestKeyList(m.Permissions)
+	item.Contributes = parseManifestKeyList(m.Contributes)
+	if len(m.Permissions) > 0 && string(m.Permissions) != "null" {
+		item.PermissionDetails = m.Permissions
 	}
 	item.Shareable = m.Shareable || (m.Sharing != nil && m.Sharing.Shareable)
+	if m.Frontend != nil {
+		item.FrontendEntry = strings.TrimSpace(m.Frontend.Entry)
+		item.StyleEntry = strings.TrimSpace(m.Frontend.CSS)
+	}
+	if sigRaw, _ := readVtlxRootFile(path, "SIGNATURE.json"); len(sigRaw) > 0 {
+		var sigMeta struct {
+			Ed25519Signature string `json:"ed25519Signature"`
+			SignerPublicKey  string `json:"signerPublicKey"`
+		}
+		if json.Unmarshal(sigRaw, &sigMeta) == nil {
+			item.Ed25519Signature = strings.TrimSpace(sigMeta.Ed25519Signature)
+			item.SignerPublicKey = strings.TrimSpace(sigMeta.SignerPublicKey)
+		}
+	}
 	for _, t := range m.Tools {
 		if t.Name != "" {
 			item.Tools = append(item.Tools, t.Name)
@@ -397,7 +434,7 @@ func derivePluginItem(path, name string, size int64, modTime time.Time) pluginCa
 			item.Warning = "market.json 不是合法 JSON: " + err.Error()
 		} else {
 			if c := strings.TrimSpace(meta.Category); c != "" {
-				item.Category = c
+				item.Category = normalizeMarketCategory(c)
 			}
 			item.Tags = meta.Tags
 			item.Platforms = normalizePlatforms(meta.Platforms)
@@ -437,233 +474,3 @@ func derivedCategory(m vtlxManifest) string {
 }
 
 // normalizePlatforms 只留认得的平台名（与 Go 的 GOOS 同名），小写去重。
-func normalizePlatforms(in []string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, p := range in {
-		p = strings.ToLower(strings.TrimSpace(p))
-		switch p {
-		case "windows", "darwin", "linux":
-		default:
-			continue
-		}
-		if !seen[p] {
-			seen[p] = true
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// declaredKeys 取一个「声明块」里真正被声明了的键，排好序。
-// 值是 false / null 的键不算声明（`"process": false` 不是在要进程权限）。
-func declaredKeys(block map[string]json.RawMessage) []string {
-	if len(block) == 0 {
-		return nil
-	}
-	keys := make([]string, 0, len(block))
-	for k, v := range block {
-		switch strings.TrimSpace(string(v)) {
-		case "false", "null", "":
-			continue
-		}
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if len(keys) == 0 {
-		return nil
-	}
-	return keys
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-// fileSHA256 流式哈希整个文件（不整份读进内存）。
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// readVtlxEntries 从 .vtlx 的根部取 plugin.json（必需）与 market.json（可选，缺席为 nil）。
-func readVtlxEntries(path string) (manifest []byte, market []byte, err error) {
-	manifest, err = readVtlxManifest(path)
-	if err != nil {
-		return nil, nil, err
-	}
-	market, _ = readVtlxRootFile(path, "market.json")
-	return manifest, market, nil
-}
-
-// readVtlxRootFile 取 zip 根部某个文件（有大小上限）；不存在返回 (nil, nil)。
-func readVtlxRootFile(path, file string) ([]byte, error) {
-	zr, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, err
-	}
-	defer zr.Close()
-	for _, f := range zr.File {
-		if f.Name != file {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, err
-		}
-		defer rc.Close()
-		raw, err := io.ReadAll(io.LimitReader(rc, maxManifestBytes+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(raw)) > maxManifestBytes {
-			return nil, errors.New(file + " 超过大小上限")
-		}
-		return raw, nil
-	}
-	return nil, nil
-}
-
-// readVtlxManifest 从 .vtlx（zip）的**根部**取 plugin.json 的原始字节。
-// 「根部」是本机安装器的硬要求（installVtlx 直接 open <stage>/plugin.json），
-// 所以这里也只认根部——一个把内容套了一层目录的包在这里就该被说出来，而不是等
-// 用户装的时候才拿到「插件包缺少根部 plugin.json」。
-func readVtlxManifest(path string) ([]byte, error) {
-	zr, err := zip.OpenReader(path)
-	if err != nil {
-		return nil, errors.New("不是合法的 .vtlx（zip 打不开）: " + err.Error())
-	}
-	defer zr.Close()
-	for _, f := range zr.File {
-		if f.Name != "plugin.json" {
-			continue
-		}
-		rc, err := f.Open()
-		if err != nil {
-			return nil, errors.New("plugin.json 无法读取: " + err.Error())
-		}
-		defer rc.Close()
-		raw, err := io.ReadAll(io.LimitReader(rc, maxManifestBytes+1))
-		if err != nil {
-			return nil, errors.New("plugin.json 无法读取: " + err.Error())
-		}
-		if int64(len(raw)) > maxManifestBytes {
-			return nil, errors.New("plugin.json 超过大小上限")
-		}
-		return raw, nil
-	}
-	return nil, errors.New("包里没有根部 plugin.json")
-}
-
-// publicBaseURL 还原「外面看到的」协议 + 主机，用来拼绝对的安装地址。
-// 与 extdocs 的 llms.txt 同一套判断：默认 https，回环地址按 http。
-func publicBaseURL(r *http.Request) string {
-	if r.TLS == nil && (strings.HasPrefix(r.Host, "127.0.0.1") || strings.HasPrefix(r.Host, "localhost")) {
-		return "http://" + r.Host
-	}
-	return "https://" + r.Host
-}
-
-// handleListPlugins 返回托管插件的 JSON 索引。
-func (s *Server) handleListPlugins(w http.ResponseWriter, r *http.Request) {
-	items := s.buildPluginCatalog(publicBaseURL(r))
-	writeJSON(w, http.StatusOK, map[string]any{
-		"count":   len(items),
-		"plugins": items,
-		// 安装方式写在索引里，因为这个端点的主要读者是 agent：它不该为了知道
-		// 「这串东西怎么用」再去翻一遍网页。
-		"install": "在 Vantaloom「设置 → 插件 → 插件市场」里直接安装（市场安装会按这里的 sha256 校验下载的包）；也可以把 installUrl 粘进「插件 → 安装 → URL」，那条路不校验 sha256，要核就自己核。",
-	})
-}
-
-// handleGetPluginByID 按插件 id 回一条索引（本体检查单个插件有没有新版本用）。
-//
-//	GET /api/plugins/by-id/{id}  → 那一条；没有这个 id → 404
-//
-// 包文件名约定是 <id>.vtlx，但索引的 id 以包里 plugin.json 为准，所以这里按派生出来
-// 的 id 找，而不是拼文件名——两者不一致时，以「装下去会是什么 id」为准。
-func (s *Server) handleGetPluginByID(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	if id == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "缺少插件 id"})
-		return
-	}
-	for _, item := range s.buildPluginCatalog(publicBaseURL(r)) {
-		if item.ID == id {
-			writeJSON(w, http.StatusOK, item)
-			return
-		}
-	}
-	writeJSON(w, http.StatusNotFound, map[string]string{"error": "官方市场里没有这个插件"})
-}
-
-// handleGetPlugin 回一个插件包的原始字节。
-//
-// ⚠️ Content-Type 必须**显式**设：Server.ServeHTTP 给每个请求预设了
-// application/json，而 http.ServeContent 只在没设过的时候才自己推断——不覆盖的话
-// 这里会以 JSON 的身份吐出一个 zip。
-func (s *Server) handleGetPlugin(w http.ResponseWriter, r *http.Request) {
-	s.servePackage(w, r, s.pluginsDir)
-}
-
-// handleListPluginExamples 回示例插件的索引（形状与 /api/plugins 相同）。
-func (s *Server) handleListPluginExamples(w http.ResponseWriter, r *http.Request) {
-	items := s.buildCatalogFrom(s.examplesDir(), publicBaseURL(r)+"/api/plugin-examples/")
-	writeJSON(w, http.StatusOK, map[string]any{
-		"count":   len(items),
-		"plugins": items,
-		"install": "这些是给写插件的人参考的示例（源码就在包里，下载后解压即可阅读）；想装来试，把 installUrl 粘进 Vantaloom 的「插件 → 安装 → URL」。它们不在插件市场里。",
-	})
-}
-
-// handleGetPluginExample 回一个示例插件包的原始字节。
-func (s *Server) handleGetPluginExample(w http.ResponseWriter, r *http.Request) {
-	s.servePackage(w, r, s.examplesDir())
-}
-
-// servePackage 从 dir 回 {file} 那个包的字节（名字校验、Content-Type、ETag 同 handleGetPlugin）。
-func (s *Server) servePackage(w http.ResponseWriter, r *http.Request, dir string) {
-	name := r.PathValue("file")
-	if !isVtlxName(name) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "插件包名非法（应形如 <id>.vtlx）"})
-		return
-	}
-	if strings.TrimSpace(dir) == "" {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件包不存在"})
-		return
-	}
-	path := filepath.Join(dir, name)
-	f, err := os.Open(path)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件包不存在"})
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "插件包不存在"})
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-	// ETag 用内容哈希而不是 mtime：重新打一次包但内容没变时，客户端不必重下。
-	// 哈希不出来（文件坏了）就不发 ETag——宁可少一个头，也不发一个可能不对的。
-	if item := s.pluginItemIn(dir, name, info); item.SHA256 != "" {
-		w.Header().Set("ETag", `"sha256-`+item.SHA256+`"`)
-	}
-	http.ServeContent(w, r, name, info.ModTime(), f)
-}

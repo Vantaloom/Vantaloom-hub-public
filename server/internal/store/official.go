@@ -10,8 +10,8 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// 官方渠道的存储（Vantaloom-hub#3 #4 #5）：供应商 / 官方模型 / 订阅套餐 / 用户订阅 /
-// 计费审计，以及「现有余额一次性清零」那条数据迁移。
+// 官方渠道的存储：供应商 / 官方模型 / 订阅套餐 / 用户订阅 /
+// 计费审计。
 
 var (
 	ErrOfficialNotFound    = errors.New("not found")
@@ -25,7 +25,7 @@ var (
 // QuotaExceededError 表示某个额度窗口用完了。Window 是 "5h" 或 "7d"。
 //
 // ExpiresAt 是订阅到期时间：客户端据此判断「等到窗口重置」值不值得（重置在到期之后
-// 就等不到了，Vantaloom-hub#8）。
+// 就等不到了）。
 type QuotaExceededError struct {
 	Window    string
 	ResetsAt  time.Time
@@ -44,10 +44,6 @@ func (e *QuotaExceededError) Error() string {
 const (
 	quotaWindow5h = 5 * time.Hour
 	quotaWindow7d = 7 * 24 * time.Hour
-
-	// balanceResetMigrationKey 记「2026-10-19 现有余额一次性清零」跑过没有
-	// （Vantaloom-hub#5：之前余额用不了，用户裁定清掉）。只跑一次。
-	balanceResetMigrationKey = "migration_balance_reset_20261019"
 )
 
 func (s *Store) migrateOfficial() error {
@@ -102,7 +98,7 @@ func (s *Store) migrateOfficial() error {
 			updated_at      TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_user_subscriptions_plan ON user_subscriptions(plan_id)`,
-		// 计费审计（append-only）：充值、按套餐重置、套餐增删改、余额清零。
+		// 计费审计（append-only）：充值、按套餐重置、套餐增删改。
 		`CREATE TABLE IF NOT EXISTS billing_audit (
 			id          TEXT PRIMARY KEY,
 			at          TEXT NOT NULL,
@@ -134,40 +130,7 @@ func (s *Store) migrateOfficial() error {
 	if err := s.migrateOfficialJev(); err != nil {
 		return err
 	}
-	return s.resetBalancesOnce()
-}
-
-// resetBalancesOnce 把所有用户余额清零，只跑一次（settings 里记标记）。
-func (s *Store) resetBalancesOnce() error {
-	var done int64
-	err := s.db.QueryRow(`SELECT value_micro FROM settings WHERE key = ?`, balanceResetMigrationKey).Scan(&done)
-	if err == nil {
-		return nil
-	}
-	if err != sql.ErrNoRows {
-		return err
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	now := timeStr(time.Now().UTC())
-	res, err := tx.Exec(`UPDATE user_balance SET balance_micro = 0, updated_at = ? WHERE balance_micro != 0`, now)
-	if err != nil {
-		return err
-	}
-	n, _ := res.RowsAffected()
-	if _, err := tx.Exec(`INSERT INTO settings (key, value_micro, updated_at) VALUES (?, 1, ?)`, balanceResetMigrationKey, now); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(
-		`INSERT INTO billing_audit (id, at, actor_id, action, detail) VALUES (?, ?, 'system', 'balance-reset-all', ?)`,
-		newID(), now, fmt.Sprintf("一次性清零现有余额（Vantaloom-hub#5），影响 %d 个账号", n),
-	); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 // GetHubText 读一条文本设置；没设过返回 ("", false, nil)。
@@ -836,7 +799,7 @@ func (s *Store) ChargeOfficialUsage(userID string, costMicro int64, now time.Tim
 }
 
 // ResetPlanWeeklyQuota 把一个套餐所有有效订阅的 7 天已用额度清零，7 天倒计时从 now
-// 重新起算满 7 天（Vantaloom-hub#4，类似 GPT 的 reset card）。返回影响的订阅数。
+// 重新起算满 7 天（类似 GPT 的 reset card）。返回影响的订阅数。
 func (s *Store) ResetPlanWeeklyQuota(adminID, planID string, now time.Time) (int64, error) {
 	tx, err := s.beginWrite()
 	if err != nil {

@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/vantaloom/hub/internal/auth"
-	"github.com/vantaloom/hub/internal/relay"
 	"github.com/vantaloom/hub/internal/signaling"
 	"github.com/vantaloom/hub/internal/store"
 )
@@ -74,7 +73,7 @@ func TestSearchChannelsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	s := NewServer(st, signaling.NewServer(), relay.NewServer(""), t.TempDir(), t.TempDir(), builtin.URL, "builtin-secret")
+	s := NewServer(st, signaling.NewServer(), nil, t.TempDir(), t.TempDir(), builtin.URL, "builtin-secret")
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 

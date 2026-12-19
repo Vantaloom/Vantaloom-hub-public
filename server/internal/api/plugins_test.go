@@ -121,56 +121,6 @@ func TestPluginCatalogDerivesFromPackage(t *testing.T) {
 	}
 }
 
-// 真正托管的那几个包：索引给出的 sha256 必须逐个等于文件内容的 sha256。
-//
-// 这条是**本次改动的核心承诺**——网页上显示的校验和是用来核对下载到的字节的，
-// 一个对不上的校验和比没有校验和更糟。目录在仓里（server/plugins），所以找不到
-// 就是硬失败，不 skip。
-func TestHostedPackagesSHA256MatchesContent(t *testing.T) {
-	dir := filepath.Join("..", "..", "plugins")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("托管目录读不到（server/plugins 应当随仓提交）: %v", err)
-	}
-	s := &Server{pluginsDir: dir, pluginCache: newPluginCatalogCache()}
-	items := s.buildPluginCatalog("https://vanta.timefiles.online")
-
-	packages := 0
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), ".vtlx") {
-			packages++
-		}
-	}
-	if packages == 0 {
-		t.Fatal("server/plugins 里一个 .vtlx 都没有")
-	}
-	if len(items) != packages {
-		t.Fatalf("索引 %d 条，目录里有 %d 个包", len(items), packages)
-	}
-
-	for _, item := range items {
-		if item.Error != "" {
-			t.Errorf("%s: 索引报错 %s", item.File, item.Error)
-			continue
-		}
-		if want := sha256OfFile(t, filepath.Join(dir, item.File)); item.SHA256 != want {
-			t.Errorf("%s: 索引 sha256=%s，文件实际 sha256=%s", item.File, item.SHA256, want)
-		}
-		// 文件名与清单 id 必须对得上——安装地址里那一段就是 id，对不上等于
-		// 索引在说一个不存在的包。
-		if item.File != item.ID+".vtlx" {
-			t.Errorf("%s: 文件名与清单 id 不一致（清单说 %q）", item.File, item.ID)
-		}
-		if item.Version == "" || item.Name == "" || item.Runtime == "" {
-			t.Errorf("%s: 清单字段缺失 %+v", item.File, item)
-		}
-		// runtime=remote 的包装不上（ParseManifestForHost 硬拒），不该被托管。
-		if item.Runtime == "remote" {
-			t.Errorf("%s: runtime=remote 的包装不上，不该托管", item.File)
-		}
-	}
-}
-
 // 读不出来的包**必须照样出现在索引里**，带着错误。
 //
 // 「解析失败就 continue」会让一个坏包从目录里安静消失：运维看到的是「我明明放上

@@ -110,6 +110,7 @@ type AdminAnalytics struct {
 	ByModel   []ModelUsageRow   `json:"byModel"`
 	ByChannel []ChannelUsageRow `json:"byChannel"`
 	ByUser    []UserUsageRow    `json:"byUser"`
+	Daily     []UsagePoint      `json:"daily"`
 }
 
 // AnalyticsTotals are the aggregate counters across the whole window.

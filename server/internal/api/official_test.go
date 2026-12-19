@@ -162,6 +162,11 @@ var gatewayNonceSeq atomic.Int64
 
 func signedGatewayCall(t *testing.T, base string, sess issuedSession, machineID, path string, body []byte) (*http.Response, []byte) {
 	t.Helper()
+	return signedGatewayCallWithClient(t, http.DefaultClient, base, sess, machineID, path, body)
+}
+
+func signedGatewayCallWithClient(t *testing.T, client *http.Client, base string, sess issuedSession, machineID, path string, body []byte) (*http.Response, []byte) {
+	t.Helper()
 	secret, _ := base64.RawURLEncoding.DecodeString(sess.Secret)
 	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	nonce := "n-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.FormatInt(gatewayNonceSeq.Add(1), 36) + "-abcdef"
@@ -172,7 +177,7 @@ func signedGatewayCall(t *testing.T, base string, sess issuedSession, machineID,
 	req.Header.Set(official.HeaderNonce, nonce)
 	req.Header.Set(official.HeaderRuntime, "0.20.0/test")
 	req.Header.Set(official.HeaderSignature, official.Sign(secret, official.Canonical("POST", path, ts, nonce, body, machineID)))
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("gateway: %v", err)
 	}
@@ -245,6 +250,8 @@ func TestOfficialGatewayEndToEnd(t *testing.T) {
 		t.Fatalf("记账应为 1.9 USD：5h=%+v 7d=%+v", st.Window5h, st.Window7d)
 	}
 
+	checkDirectGateway(t, os, sess, path, reqBody)
+
 	// 重放同一个签名请求（同一个随机数）被拒：手工复制一次。
 	secret, _ := base64.RawURLEncoding.DecodeString(sess.Secret)
 	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
@@ -288,13 +295,13 @@ func TestOfficialGatewayEndToEnd(t *testing.T) {
 		t.Fatalf("catalog: %d %s", code, body)
 	}
 
-	// 机器被隔离之后，已有会话立即失效。
-	if err := os.st.SetMachineIsolated(os.userID, os.machineID, true); err != nil {
+	// 机器被移出账号之后，已有会话立即失效。
+	if err := os.st.DeleteMachine(os.machineID, os.userID); err != nil {
 		t.Fatal(err)
 	}
 	resp, out = signedGatewayCall(t, os.srv.URL, sess, os.machineID, path, reqBody)
 	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(out), "machine_revoked") {
-		t.Fatalf("隔离后: %d %s", resp.StatusCode, out)
+		t.Fatalf("移除机器后: %d %s", resp.StatusCode, out)
 	}
 }
 

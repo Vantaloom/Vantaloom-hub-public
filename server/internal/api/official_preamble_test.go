@@ -10,7 +10,7 @@ import (
 	"github.com/vantaloom/hub/internal/official"
 )
 
-// 云端系统提示可开关（Vantaloom-hub#9）：关掉之后转发不再加这段话，内容照旧留着；再打开就回来。
+// 云端系统提示可开关：关掉之后转发不再加这段话，内容照旧留着；再打开就回来。
 func TestOfficialPreambleSwitch(t *testing.T) {
 	os := setupOfficial(t)
 	sig := dialSignal(t, os)

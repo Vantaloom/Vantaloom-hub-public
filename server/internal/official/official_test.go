@@ -63,7 +63,7 @@ func TestBillableDeepSeekHitMiss(t *testing.T) {
 	}
 }
 
-// 有的中转报的 prompt_tokens 不含缓存命中（主仓 #273）：新读那部分必须照样计费，
+// 有的中转报的 prompt_tokens 不含缓存命中：新读那部分必须照样计费，
 // 不能被「prompt − cached」夹成 0；标准口径（含缓存）一个字都不能动。
 func TestBillablePromptExcludingCache(t *testing.T) {
 	u := parseOpenAIUsage(map[string]any{

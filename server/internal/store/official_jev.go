@@ -9,7 +9,7 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// jev 官方渠道的存储（Vantaloom-hub#7）：一组上游（端点 + 密钥，轮询）+ 一个价格 + 可选模型名。
+// jev 官方渠道的存储：一组上游（端点 + 密钥，轮询）+ 一个价格 + 可选模型名。
 
 const (
 	// jevPriceSettingKey 存在 settings（整数表）里：micro-USD / 百万输入 token。

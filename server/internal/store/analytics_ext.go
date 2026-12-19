@@ -76,15 +76,16 @@ type UsageLogSummary struct {
 }
 
 type UsageLogPage struct {
-	Items          []UsageRequestLogItem `json:"items"`
-	Total          int                   `json:"total"`
-	Page           int                   `json:"page"`
-	PageSize       int                   `json:"pageSize"`
-	TotalPages     int                   `json:"totalPages"`
-	Buckets        []UsageChartBucket    `json:"buckets"`
-	ModelBreakdown []UsageModelBreakdown `json:"modelBreakdown"`
-	Heatmap        [][]int               `json:"heatmap"`
-	Summary        UsageLogSummary       `json:"summary"`
+	Items           []UsageRequestLogItem `json:"items"`
+	Total           int                   `json:"total"`
+	Page            int                   `json:"page"`
+	PageSize        int                   `json:"pageSize"`
+	TotalPages      int                   `json:"totalPages"`
+	AvailableModels []string              `json:"availableModels"`
+	Buckets         []UsageChartBucket    `json:"buckets"`
+	ModelBreakdown  []UsageModelBreakdown `json:"modelBreakdown"`
+	Heatmap         [][]int               `json:"heatmap"`
+	Summary         UsageLogSummary       `json:"summary"`
 }
 
 func (s *Store) QueryUsageLogPage(
@@ -92,6 +93,7 @@ func (s *Store) QueryUsageLogPage(
 	rng string,
 	page, pageSize int,
 	modelFilter, statusFilter, query string,
+	tzOffsetMin int,
 ) (*UsageLogPage, error) {
 	if pageSize <= 0 || pageSize > 50 {
 		pageSize = 50
@@ -99,22 +101,32 @@ func (s *Store) QueryUsageLogPage(
 	if page < 1 {
 		page = 1
 	}
+	if tzOffsetMin < -720 {
+		tzOffsetMin = -720
+	}
+	if tzOffsetMin > 840 {
+		tzOffsetMin = 840
+	}
+	loc := time.FixedZone("client", tzOffsetMin*60)
 
-	now := time.Now().UTC()
+	nowUTC := time.Now().UTC()
+	nowLocal := nowUTC.In(loc)
 	var since time.Time
 	bucketCount := 12
 	var span time.Duration
 	switch rng {
 	case "today":
-		y, m, d := now.Date()
-		since = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+		y, m, d := nowLocal.Date()
+		since = time.Date(y, m, d, 0, 0, 0, 0, loc).UTC()
 		span = 24 * time.Hour
 	case "24h":
-		since = now.Add(-24 * time.Hour)
+		since = nowUTC.Add(-24 * time.Hour)
 		span = 24 * time.Hour
 	default:
 		rng = "7d"
-		since = now.Add(-7 * 24 * time.Hour)
+		y, m, d := nowLocal.Date()
+		todayStart := time.Date(y, m, d, 0, 0, 0, 0, loc)
+		since = todayStart.AddDate(0, 0, -6).UTC()
 		span = 7 * 24 * time.Hour
 		bucketCount = 7
 	}
@@ -135,6 +147,7 @@ func (s *Store) QueryUsageLogPage(
 
 	qLower := strings.ToLower(strings.TrimSpace(query))
 	all := make([]UsageRequestLogItem, 0, 128)
+	modelCounts := make(map[string]int)
 	for rows.Next() {
 		var (
 			id, modelID, errRaw, ca string
@@ -143,6 +156,9 @@ func (s *Store) QueryUsageLogPage(
 		)
 		if err := rows.Scan(&id, &modelID, &inTok, &outTok, &cwTok, &crTok, &cost, &succ, &statusCode, &latMs, &ttftMs, &errRaw, &ca); err != nil {
 			return nil, err
+		}
+		if modelID != "" {
+			modelCounts[modelID]++
 		}
 		isOk := succ != 0
 		status := "ok"
@@ -243,11 +259,19 @@ func (s *Store) QueryUsageLogPage(
 	}
 
 	buckets := make([]UsageChartBucket, bucketCount)
+	todayLocalStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
 	for i := 0; i < bucketCount; i++ {
-		bEnd := now.Add(-time.Duration(bucketCount-1-i) * bucketWidth)
-		lbl := bEnd.Format("15:04")
-		if rng == "7d" {
-			lbl = bEnd.Format("01-02")
+		var lbl string
+		switch rng {
+		case "today":
+			bStart := todayLocalStart.Add(time.Duration(i) * bucketWidth)
+			lbl = bStart.Format("15:04")
+		case "7d":
+			bDay := todayLocalStart.AddDate(0, 0, -(bucketCount-1-i))
+			lbl = bDay.Format("01-02")
+		default:
+			bEnd := nowLocal.Add(-time.Duration(bucketCount-1-i) * bucketWidth)
+			lbl = bEnd.Format("15:04")
 		}
 		buckets[i] = UsageChartBucket{
 			Label:   lbl,
@@ -262,7 +286,7 @@ func (s *Store) QueryUsageLogPage(
 
 	type mAgg struct {
 		tokens, costMicro, tpsSum, ttftSum int64
-		requests, okCount                  int
+		requests, okCount, tpsCount        int
 		hitSum                             float64
 	}
 	modelMap := make(map[string]*mAgg)
@@ -301,16 +325,30 @@ func (s *Store) QueryUsageLogPage(
 		ma.ttftSum += r.TTFTMs
 		if r.Status == "ok" {
 			ma.okCount++
-			ma.tpsSum += r.TokensPerSec
+			if r.TokensPerSec > 0 {
+				ma.tpsSum += r.TokensPerSec
+				ma.tpsCount++
+			}
 			ma.hitSum += r.CacheHitRate
 		}
 
 		ts := parseTime(r.Timestamp)
-		age := now.Sub(ts)
-		if age < 0 {
-			age = 0
+		tsLocal := ts.In(loc)
+		var bIdx int
+		switch rng {
+		case "today":
+			bIdx = int(tsLocal.Sub(todayLocalStart) / bucketWidth)
+		case "7d":
+			tsDayStart := time.Date(tsLocal.Year(), tsLocal.Month(), tsLocal.Day(), 0, 0, 0, 0, loc)
+			dayDiff := int(todayLocalStart.Sub(tsDayStart) / (24 * time.Hour))
+			bIdx = bucketCount - 1 - dayDiff
+		default:
+			age := nowUTC.Sub(ts)
+			if age < 0 {
+				age = 0
+			}
+			bIdx = bucketCount - 1 - int(age/bucketWidth)
 		}
-		bIdx := bucketCount - 1 - int(age/bucketWidth)
 		if bIdx < 0 {
 			bIdx = 0
 		}
@@ -327,9 +365,10 @@ func (s *Store) QueryUsageLogPage(
 		bm.Requests++
 		b.ByModel[r.Model] = bm
 
-		dayIdx := 6 - int(age/(24*time.Hour))
+		tsDayStart := time.Date(tsLocal.Year(), tsLocal.Month(), tsLocal.Day(), 0, 0, 0, 0, loc)
+		dayIdx := 6 - int(todayLocalStart.Sub(tsDayStart)/(24*time.Hour))
 		if dayIdx >= 0 && dayIdx < 7 {
-			hr := ts.Hour()
+			hr := tsLocal.Hour()
 			if hr >= 0 && hr < 24 {
 				heatmap[dayIdx][hr]++
 			}
@@ -352,8 +391,10 @@ func (s *Store) QueryUsageLogPage(
 	for model, v := range modelMap {
 		var avgTps, avgTtft int64
 		var avgHit float64
+		if v.tpsCount > 0 {
+			avgTps = v.tpsSum / int64(v.tpsCount)
+		}
 		if v.okCount > 0 {
-			avgTps = v.tpsSum / int64(v.okCount)
 			avgHit = math.Round((v.hitSum/float64(v.okCount))*10) / 10
 		}
 		if v.requests > 0 {
@@ -372,16 +413,29 @@ func (s *Store) QueryUsageLogPage(
 	}
 	sort.Slice(breakdown, func(i, j int) bool { return breakdown[i].Tokens > breakdown[j].Tokens })
 
+	availableModels := make([]string, 0, len(modelCounts))
+	for m := range modelCounts {
+		availableModels = append(availableModels, m)
+	}
+	sort.Slice(availableModels, func(i, j int) bool {
+		ci, cj := modelCounts[availableModels[i]], modelCounts[availableModels[j]]
+		if ci != cj {
+			return ci > cj
+		}
+		return availableModels[i] < availableModels[j]
+	})
+
 	return &UsageLogPage{
-		Items:          items,
-		Total:          total,
-		Page:           safePage,
-		PageSize:       pageSize,
-		TotalPages:     totalPages,
-		Buckets:        buckets,
-		ModelBreakdown: breakdown,
-		Heatmap:        heatmap,
-		Summary:        summary,
+		Items:           items,
+		Total:           total,
+		Page:            safePage,
+		PageSize:        pageSize,
+		TotalPages:      totalPages,
+		AvailableModels: availableModels,
+		Buckets:         buckets,
+		ModelBreakdown:  breakdown,
+		Heatmap:         heatmap,
+		Summary:         summary,
 	}, nil
 }
 
@@ -404,7 +458,10 @@ type ChannelSlaItem struct {
 	SuccessRate1hPct      float64  `json:"successRate1hPct"`
 	FirstTokenP50Sec      float64  `json:"firstTokenP50Sec"`
 	Samples1h             int      `json:"samples1h"`
-	History60             []string `json:"history60"`
+	Samples7d             int      `json:"samples7d"`
+	SampleWindow          string   `json:"sampleWindow"` // "1h" | "24h" | "7d" | "none"
+	NonStreaming          bool     `json:"nonStreaming,omitempty"`
+	History60             []string `json:"history60"` // "ok" | "degraded" | "down" | "idle"
 }
 
 type slaSample struct {
@@ -469,7 +526,7 @@ func (s *Store) QueryChannelSLA() ([]ChannelSlaItem, error) {
 			modelTag = p.Protocol
 		}
 		item := computeChannelSlaItem(
-			p.ID, p.Name, p.Protocol, modelTag, "Official", p.Enabled,
+			p.ID, p.Name, p.Protocol, modelTag, "Official", p.Enabled, false,
 			byChan[chKey], now, since1h,
 		)
 		out = append(out, item)
@@ -488,23 +545,37 @@ func (s *Store) QueryChannelSLA() ([]ChannelSlaItem, error) {
 			mTag = "jev"
 		}
 		out = append(out, computeChannelSlaItem(
-			"ch_jev", "Jev 官方渠道", "SystemOne", mTag, "Jev", anyEnabled,
+			"ch_jev", "Jev 官方渠道", "SystemOne", mTag, "Jev", anyEnabled, true,
 			byChan["official:jev"], now, since1h,
 		))
 	}
 
 	sort.Slice(out, func(i, j int) bool {
+		// Disabled/outage first, then lower availability, then active channels ahead of unused ones.
+		if out[i].Status != out[j].Status {
+			rank := func(st string) int {
+				switch st {
+				case "outage":
+					return 0
+				case "degraded":
+					return 1
+				default:
+					return 2
+				}
+			}
+			return rank(out[i].Status) < rank(out[j].Status)
+		}
 		if out[i].Availability7dPct != out[j].Availability7dPct {
 			return out[i].Availability7dPct < out[j].Availability7dPct
 		}
-		return out[i].SuccessRate1hPct < out[j].SuccessRate1hPct
+		return out[i].Samples7d > out[j].Samples7d
 	})
 	return out, nil
 }
 
 func computeChannelSlaItem(
 	id, name, protocol, modelTag, vendorTag string,
-	enabled bool,
+	enabled, nonStreaming bool,
 	samples []slaSample,
 	now, since1h time.Time,
 ) ChannelSlaItem {
@@ -530,13 +601,50 @@ func computeChannelSlaItem(
 			UpdatedAt:         timeStr(now),
 			TpsBars:           tpsBars,
 			SuccessRate1hPct:  0,
+			Samples7d:         len(samples),
+			SampleWindow:      "none",
+			NonStreaming:      nonStreaming,
 			History60:         history,
 		}
 	}
 
+	since24h := now.Add(-24 * time.Hour)
 	var ok7d, total7d int
-	var ok1h, total1h int
-	var dur1hSum int64
+	var cnt1h, cnt24h int
+	for _, sm := range samples {
+		total7d++
+		if sm.ok {
+			ok7d++
+		}
+		if !sm.at.Before(since1h) {
+			cnt1h++
+		}
+		if !sm.at.Before(since24h) {
+			cnt24h++
+		}
+	}
+
+	// Auto-fallback window: 1h -> 24h -> 7d -> none, so idle channels still reflect recent real performance.
+	sampleWindow := "none"
+	var winStart time.Time
+	var winSpan time.Duration
+	switch {
+	case cnt1h > 0:
+		sampleWindow = "1h"
+		winStart = since1h
+		winSpan = time.Hour
+	case cnt24h > 0:
+		sampleWindow = "24h"
+		winStart = since24h
+		winSpan = 24 * time.Hour
+	case total7d > 0:
+		sampleWindow = "7d"
+		winStart = now.Add(-7 * 24 * time.Hour)
+		winSpan = 7 * 24 * time.Hour
+	}
+
+	var okWin, totalWin int
+	var durWinSum int64
 	var tpsSum float64
 	var tpsCount int
 	var ttfts []int64
@@ -545,41 +653,47 @@ func computeChannelSlaItem(
 	var histTotal [60]int
 	var histFail [60]int
 
-	for _, sm := range samples {
-		total7d++
-		if sm.ok {
-			ok7d++
-		}
-		age := now.Sub(sm.at)
-		if age >= 0 && age < 60*time.Minute {
-			hIdx := 59 - int(age/time.Minute)
-			if hIdx >= 0 && hIdx < 60 {
-				histTotal[hIdx]++
-				if !sm.ok {
-					histFail[hIdx]++
-				}
+	if sampleWindow != "none" {
+		histBucket := winSpan / 60
+		tpsBucket := winSpan / 10
+		for _, sm := range samples {
+			if sm.at.Before(winStart) {
+				continue
 			}
-		}
-		if !sm.at.Before(since1h) {
-			total1h++
-			dur1hSum += sm.latMs
-			if sm.ttftMs > 0 {
+			totalWin++
+			durWinSum += sm.latMs
+			if !nonStreaming && sm.ttftMs > 0 {
 				ttfts = append(ttfts, sm.ttftMs)
 			}
-			if sm.ok {
-				ok1h++
-				streamMs := sm.latMs - sm.ttftMs
-				if streamMs <= 0 {
-					streamMs = sm.latMs
+			age := now.Sub(sm.at)
+			if age < 0 {
+				age = 0
+			}
+			if age < winSpan {
+				hIdx := 59 - int(age/histBucket)
+				if hIdx >= 0 && hIdx < 60 {
+					histTotal[hIdx]++
+					if !sm.ok {
+						histFail[hIdx]++
+					}
 				}
-				if sm.outTokens > 0 && streamMs > 0 {
-					tps := float64(sm.outTokens*1000) / float64(streamMs)
-					tpsSum += tps
-					tpsCount++
-					bIdx := 9 - int(age/(6*time.Minute))
-					if bIdx >= 0 && bIdx < 10 {
-						barSum[bIdx] += tps
-						barCnt[bIdx]++
+			}
+			if sm.ok {
+				okWin++
+				if !nonStreaming {
+					streamMs := sm.latMs - sm.ttftMs
+					if streamMs <= 0 {
+						streamMs = sm.latMs
+					}
+					if sm.outTokens > 0 && streamMs > 0 {
+						tps := float64(sm.outTokens*1000) / float64(streamMs)
+						tpsSum += tps
+						tpsCount++
+						bIdx := 9 - int(age/tpsBucket)
+						if bIdx >= 0 && bIdx < 10 {
+							barSum[bIdx] += tps
+							barCnt[bIdx]++
+						}
 					}
 				}
 			}
@@ -608,14 +722,14 @@ func computeChannelSlaItem(
 	if total7d > 0 {
 		avail7d = math.Round((float64(ok7d)/float64(total7d))*10000) / 100
 	}
-	succ1h := 100.0
-	if total1h > 0 {
-		succ1h = math.Round((float64(ok1h)/float64(total1h))*1000) / 10
+	succWin := 100.0
+	if totalWin > 0 {
+		succWin = math.Round((float64(okWin)/float64(totalWin))*1000) / 10
 	}
 	avgDurSec := 0.0
 	var dialogLatMs int64
-	if total1h > 0 {
-		dialogLatMs = dur1hSum / int64(total1h)
+	if totalWin > 0 {
+		dialogLatMs = durWinSum / int64(totalWin)
 		avgDurSec = math.Round((float64(dialogLatMs)/1000.0)*100) / 100
 	}
 	p50Sec := 0.0
@@ -633,9 +747,9 @@ func computeChannelSlaItem(
 	}
 
 	status := "operational"
-	if avail7d < 92.0 || (total1h >= 3 && succ1h < 80.0) {
+	if total7d > 0 && (avail7d < 92.0 || (totalWin >= 3 && succWin < 80.0)) {
 		status = "outage"
-	} else if avail7d < 98.5 || (total1h >= 3 && succ1h < 96.0) {
+	} else if total7d > 0 && (avail7d < 98.5 || (totalWin >= 3 && succWin < 96.0)) {
 		status = "degraded"
 	}
 
@@ -647,15 +761,18 @@ func computeChannelSlaItem(
 		VendorTag:             vendorTag,
 		Status:                status,
 		DialogLatencyMs:       dialogLatMs,
-		EndpointPingMs:        24,
+		EndpointPingMs:        0,
 		Availability7dPct:     avail7d,
 		UpdatedAt:             timeStr(now),
 		AvgTps:                avgTps,
 		TpsBars:               tpsBars,
 		AvgRequestDurationSec: avgDurSec,
-		SuccessRate1hPct:      succ1h,
+		SuccessRate1hPct:      succWin,
 		FirstTokenP50Sec:      p50Sec,
-		Samples1h:             total1h,
+		Samples1h:             totalWin,
+		Samples7d:             total7d,
+		SampleWindow:          sampleWindow,
+		NonStreaming:          nonStreaming,
 		History60:             history,
 	}
 }
@@ -849,7 +966,7 @@ func (s *Store) QueryUserRelayCloudAnalytics(userID string, realtimeBps int64) (
 						MachineName: mName,
 						Category:    "relay",
 						ErrorCode:   errCode,
-						LatencyMs:   1500,
+						LatencyMs:   0,
 						Detail:      relayErrLabel(errCode),
 					})
 				}
@@ -892,8 +1009,8 @@ func (s *Store) QueryUserRelayCloudAnalytics(userID string, realtimeBps int64) (
 		TotalSessions7d:      totalCloud7d,
 		AvgSessionMin:        0,
 		SlaAvailability7dPct: slaPct,
-		P50HandshakeMs:       38,
-		P95HandshakeMs:       140,
+		P50HandshakeMs:       0,
+		P95HandshakeMs:       0,
 		TotalAttempts7d:      totalAttempts,
 		FailedAttempts7d:     failedAttempts,
 		ErrorRatePct:         errRate,
@@ -919,4 +1036,3 @@ func relayErrMeta(code string) (label, severity, suggestion string) {
 		return "中继电路协商异常 (" + code + ")", "low", "瞬时网络抖动触发重连，一般会自动恢复。"
 	}
 }
-

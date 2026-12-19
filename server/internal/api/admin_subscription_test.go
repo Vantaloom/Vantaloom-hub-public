@@ -8,7 +8,7 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// Vantaloom-hub#13：管理员不经兑换码直接给用户开订阅，并能看这个用户的额度明细；
+// 管理员不经兑换码直接给用户开订阅，并能看这个用户的额度明细；
 // 普通用户两条路都碰不到。
 func TestAdminGrantPlanAndViewQuota(t *testing.T) {
 	os := setupOfficial(t)

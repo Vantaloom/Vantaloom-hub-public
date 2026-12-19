@@ -154,7 +154,7 @@ order: 50
 ### `files` — 文件访问
 
 ```json
-"files": [{ "scheme": "machine", "path": "D:/Projects/notes", "write": true }]
+"files": [{ "scheme": "machine", "path": "D:/Example/notes", "write": true }]
 ```
 
 `scheme` ∈ `machine` / `draft` / `temp` / `ftp` / `worktree`，`path` 是该 scheme 内的**前缀**，`write` 控制读写。≤64 条，单条 path ≤256 字符。运行期的能力面是 `vantaloom.files.read/write/list`，寻址用的就是这里的 `{scheme, path}` 两个字段。

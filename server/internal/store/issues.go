@@ -260,6 +260,9 @@ func (s *Store) DeleteIssue(id string) error {
 	if _, err := tx.Exec(`DELETE FROM issue_attachments WHERE issue_id = ?`, id); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM issue_comments WHERE issue_id = ?`, id); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM issues WHERE id = ?`, id); err != nil {
 		return err
 	}

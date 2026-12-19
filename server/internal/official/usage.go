@@ -1,4 +1,4 @@
-// Package official 是 Hub 官方渠道的纯逻辑部分（Vantaloom-hub#3 #6）：用量归一化与
+// Package official 是 Hub 官方渠道的纯逻辑部分：用量归一化与
 // 计费、从上游响应流里取用量、云端强制系统提示、请求签名会话。HTTP 接线在 api 包。
 package official
 
@@ -101,7 +101,7 @@ func parseOpenAIUsage(value any) *Usage {
 }
 
 // foldExcludedCache 认出「prompt_tokens 不含缓存命中」的上游，把缓存加回去
-// （与本体 modelroutes 同名函数同口径，主仓 #273）。
+// （与本体 modelroutes 同名函数同口径）。
 //
 // 按 OpenAI 的口径 cached_tokens 是 prompt_tokens 的子集；但有的中转报的 prompt_tokens
 // 只是没命中缓存的新读部分。照原样算，非缓存输入 = prompt − cached 被夹成 0，新读的那部分

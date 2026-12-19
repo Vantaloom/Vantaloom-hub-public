@@ -1,24 +1,13 @@
 package api
 
-// 首页「立即安装」的下载信息（Vantaloom-hub#15）。
-//
-//	GET /api/downloads/latest → {version, windows, macos, android, ios, fetchedAt}
-//
-// 安装包都在公开仓的 GitHub Releases 里，文件名带构建号（`…-build5-f64513e.zip`），
-// `releases/latest/download/<固定名>` 那条捷径用不上，只能先问 GitHub API 再给直链。
-// 放在服务端而不是让浏览器自己去问：国内访客常常连不上 api.github.com，未鉴权的
-// API 还按 IP 每小时限 60 次；这里每 10 分钟最多问一轮，所有访客共用。
-//
-// 问不到时不报错：有上一份就给上一份，什么都没有就给空字段，前端退回各仓的
-// Releases 页。直链只认 https://github.com/Vantaloom/ 下的 —— 首页按钮直接指向它，
-// 不能让一份异常的 API 回答把访客带到别处去。
-
+// 自建站点可直接使用公开下载仓。配置本地发行目录后，stable 决定上架版本。
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -29,11 +18,8 @@ const (
 	downloadsTimeout  = 10 * time.Second
 	downloadsMaxBody  = 4 << 20
 
-	desktopRepo = "Vantaloom/Vantaloom-desktop"
-	appRepo     = "Vantaloom/Vantaloom-app"
-	// runtimePackage 是版本号的真源：发版只看 npmjs.org 上运行时包的 latest（主仓 CLAUDE.md）。
-	runtimePackage = "@vantaloom/runtime-win32-x64"
-
+	desktopRepo       = "Vantaloom/Vantaloom-releases"
+	appRepo           = "Vantaloom/Vantaloom-app"
 	downloadURLPrefix = "https://github.com/Vantaloom/"
 )
 
@@ -48,19 +34,22 @@ type downloadAsset struct {
 }
 
 type downloadsInfo struct {
-	Version   string         `json:"version,omitempty"`
-	Windows   *downloadAsset `json:"windows"`
-	MacOS     *downloadAsset `json:"macos"`
-	Android   *downloadAsset `json:"android"`
-	IOS       *downloadAsset `json:"ios"`
-	FetchedAt time.Time      `json:"fetchedAt,omitzero"`
+	Seeds      map[string]*downloadAsset `json:"seeds"`
+	Version    string                    `json:"version,omitempty"`
+	InstallPS1 string                    `json:"installPs1,omitempty"`
+	InstallSH  string                    `json:"installSh,omitempty"`
+	Windows    *downloadAsset            `json:"windows"`
+	MacOS      *downloadAsset            `json:"macos"`
+	Android    *downloadAsset            `json:"android"`
+	IOS        *downloadAsset            `json:"ios"`
+	FetchedAt  time.Time                 `json:"fetchedAt,omitzero"`
 }
 
 // downloadsCache 只缓存上一份成功拿到的各项；每一项各自更新，一项失败不拖累别的。
 type downloadsCache struct {
-	githubAPI   string
-	npmRegistry string
-	client      *http.Client
+	githubAPI string
+
+	client *http.Client
 
 	fetchMu sync.Mutex // 同一时刻只有一个请求去问上游
 	mu      sync.Mutex
@@ -70,16 +59,35 @@ type downloadsCache struct {
 
 func newDownloadsCache() *downloadsCache {
 	return &downloadsCache{
-		githubAPI:   "https://api.github.com",
-		npmRegistry: "https://registry.npmjs.org",
-		client:      &http.Client{Timeout: downloadsTimeout},
+		githubAPI: "https://api.github.com",
+
+		client: &http.Client{Timeout: downloadsTimeout},
 	}
 }
 
 func (s *Server) handleLatestDownloads(w http.ResponseWriter, r *http.Request) {
-	info := s.downloads.get(r.Context())
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	info, err := s.desktopDownloads(r)
+	w.Header().Set("Cache-Control", "no-store")
+	if err != nil {
+		http.Error(w, "desktop release configuration unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) desktopDownloads(r *http.Request) (downloadsInfo, error) {
+	if strings.TrimSpace(os.Getenv("HUB_RELEASES_DIR")) == "" {
+		return s.downloads.get(r.Context()), nil
+	}
+	version, err := stableVersion()
+	if err != nil {
+		return downloadsInfo{}, err
+	}
+	info := withLocalSeeds(downloadsInfo{}, version)
+	if len(info.Seeds) > 0 {
+		info.InstallPS1, info.InstallSH = "/install.ps1", "/install.sh"
+	}
+	return info, nil
 }
 
 func (c *downloadsCache) snapshot() (downloadsInfo, time.Time) {
@@ -103,17 +111,21 @@ func (c *downloadsCache) get(ctx context.Context) downloadsInfo {
 	defer cancel()
 	next, _ := c.snapshot()
 	refreshed := false
-	if win, mac, err := c.fetchDesktop(fetchCtx); err == nil {
-		next.Windows, next.MacOS = win, mac
+	if seeds, err := c.fetchDesktop(fetchCtx); err == nil {
+		for _, seed := range seeds {
+			next.Version = strings.TrimPrefix(seed.Tag, "v")
+			break
+		}
+		next.Seeds = seeds
+		next.Windows, next.MacOS = seeds["windows-amd64"], seeds["darwin-arm64"]
 		refreshed = true
 	}
 	if android, ios, err := c.fetchApp(fetchCtx); err == nil {
 		next.Android, next.IOS = android, ios
 		refreshed = true
 	}
-	if version, err := c.fetchVersion(fetchCtx); err == nil && version != "" {
-		next.Version = version
-		refreshed = true
+	if len(next.Seeds) > 0 {
+		next.InstallPS1, next.InstallSH = "/install.ps1", "/install.sh"
 	}
 	if refreshed {
 		next.FetchedAt = time.Now().UTC()
@@ -154,18 +166,24 @@ func (rel ghRelease) pick(match func(name string) bool) *downloadAsset {
 	return nil
 }
 
-// fetchDesktop：桌面壳仓的 latest Release 里有 Windows 便携 zip 与 macOS 通用 DMG。
-func (c *downloadsCache) fetchDesktop(ctx context.Context) (*downloadAsset, *downloadAsset, error) {
+func (c *downloadsCache) fetchDesktop(ctx context.Context) (map[string]*downloadAsset, error) {
 	var rel ghRelease
 	if err := c.getJSON(ctx, c.githubAPI+"/repos/"+desktopRepo+"/releases/latest", true, &rel); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	win := rel.pick(func(n string) bool { return strings.Contains(n, "windows") && strings.HasSuffix(n, ".zip") })
-	mac := rel.pick(func(n string) bool { return strings.Contains(n, "macos") && strings.HasSuffix(n, ".dmg") })
-	if win == nil && mac == nil {
-		return nil, nil, fmt.Errorf("desktop release %s has no installer", rel.TagName)
+	if !releaseVersion.MatchString(rel.TagName) || rel.Draft || rel.Prerelease {
+		return nil, fmt.Errorf("invalid desktop release %q", rel.TagName)
 	}
-	return win, mac, nil
+	seeds := make(map[string]*downloadAsset)
+	for platform, expected := range seedNames {
+		if asset := rel.pick(func(name string) bool { return name == expected }); asset != nil && asset.Size > 0 && asset.URL == "https://github.com/"+desktopRepo+"/releases/download/"+rel.TagName+"/"+expected {
+			seeds[platform] = asset
+		}
+	}
+	if len(seeds) == 0 {
+		return nil, fmt.Errorf("release %s has no desktop seeds", rel.TagName)
+	}
+	return seeds, nil
 }
 
 // fetchApp：手机端仓里安卓（apk-build…）与 iOS（ios-build…）的 Release 交替发布，
@@ -196,15 +214,6 @@ func (c *downloadsCache) fetchApp(ctx context.Context) (*downloadAsset, *downloa
 		return nil, nil, fmt.Errorf("no mobile release found")
 	}
 	return android, ios, nil
-}
-
-// fetchVersion：npmjs.org 上运行时包的 latest。只问 dist-tags（几十字节），不拉整份元数据。
-func (c *downloadsCache) fetchVersion(ctx context.Context) (string, error) {
-	var tags map[string]string
-	if err := c.getJSON(ctx, c.npmRegistry+"/-/package/"+runtimePackage+"/dist-tags", false, &tags); err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(tags["latest"]), nil
 }
 
 func (c *downloadsCache) getJSON(ctx context.Context, url string, github bool, out any) error {

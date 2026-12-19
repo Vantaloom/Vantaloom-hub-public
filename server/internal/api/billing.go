@@ -80,7 +80,7 @@ func (s *Server) handleBillingRedeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 两类码：余额码充余额；套餐码开通 / 续期订阅（Vantaloom-hub#4）。
+	// 两类码：余额码充余额；套餐码开通 / 续期订阅。
 	result, err := s.store.RedeemAnyCode(req.Code, userID, time.Now().UTC())
 	if err != nil {
 		switch {
@@ -96,7 +96,7 @@ func (s *Server) handleBillingRedeem(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// 订阅变了：这个账号的机器立刻刷新官方渠道（Vantaloom-hub#8）。
+	// 订阅变了：这个账号的机器立刻刷新官方渠道。
 	s.broadcastOfficial("official-subscription-changed", userID)
 	writeJSON(w, http.StatusOK, result)
 }

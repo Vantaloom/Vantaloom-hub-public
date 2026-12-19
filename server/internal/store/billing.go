@@ -306,6 +306,7 @@ func (s *Store) QueryAdminAnalytics(since time.Time) (models.AdminAnalytics, err
 	out.ByModel = []models.ModelUsageRow{}
 	out.ByChannel = []models.ChannelUsageRow{}
 	out.ByUser = []models.UserUsageRow{}
+	out.Daily = []models.UsagePoint{}
 
 	sinceStr := timeStr(since.UTC())
 	tokenExpr := `input_tokens + output_tokens + cache_create_tokens + cache_read_tokens`
@@ -398,6 +399,41 @@ func (s *Store) QueryAdminAnalytics(since time.Time) (models.AdminAnalytics, err
 		return out, err
 	}
 	urows.Close()
+
+	// Daily rollup (UTC YYYY-MM-DD) for real trend sparklines without fabricated series.
+	drows, err := s.db.Query(
+		`SELECT substr(created_at, 1, 10) AS day, COUNT(*), COALESCE(SUM(cost_micro),0), COALESCE(SUM(`+tokenExpr+`),0)
+		 FROM usage_records WHERE created_at >= ?
+		 GROUP BY day ORDER BY day ASC`, sinceStr,
+	)
+	if err == nil {
+		dailyByDay := map[string]models.UsagePoint{}
+		for drows.Next() {
+			var p models.UsagePoint
+			if scanErr := drows.Scan(&p.Time, &p.Requests, &p.CostMicro, &p.TotalTokens); scanErr == nil {
+				dailyByDay[p.Time] = p
+			}
+		}
+		drows.Close()
+		nowDay := time.Now().UTC().Truncate(24 * time.Hour)
+		startDay := since.UTC().Truncate(24 * time.Hour)
+		spanDays := int(nowDay.Sub(startDay)/(24*time.Hour)) + 1
+		if spanDays < 1 {
+			spanDays = 1
+		}
+		if spanDays > 31 {
+			spanDays = 31
+			startDay = nowDay.AddDate(0, 0, -(spanDays - 1))
+		}
+		for i := 0; i < spanDays; i++ {
+			k := startDay.AddDate(0, 0, i).Format("2006-01-02")
+			if p, ok := dailyByDay[k]; ok {
+				out.Daily = append(out.Daily, p)
+			} else {
+				out.Daily = append(out.Daily, models.UsagePoint{Time: k})
+			}
+		}
+	}
 
 	return out, nil
 }

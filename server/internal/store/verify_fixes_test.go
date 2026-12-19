@@ -17,7 +17,7 @@ func newTestStore(t *testing.T) *Store {
 	return s
 }
 
-// TestUpsertMachineDedup proves fix #3: re-registering the same hardware ID
+// TestUpsertMachineDedup verifies deduplication: re-registering the same hardware ID
 // reuses the same machine row (no duplicates) and updates mutable fields.
 func TestUpsertMachineDedup(t *testing.T) {
 	s := newTestStore(t)

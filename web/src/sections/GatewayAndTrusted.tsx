@@ -29,6 +29,7 @@ import {
 } from "lucide-react"
 
 import { BlurRevealText, EASE_GALLERY } from "../components/motion/BlurRevealText"
+import { VantaloomIcon } from "../components/ui/VantaloomIcon"
 import { VantaloomMark } from "../components/ui/VantaloomMark"
 import { useLocale } from "../i18n/LocaleContext"
 
@@ -375,8 +376,8 @@ export function GatewayAndTrusted() {
 
                           <div className="space-y-3.5 text-[12px] text-[#71717a]">
                             <div className="flex items-center gap-2.5">
-                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#18181b] text-[9px] font-semibold text-white">
-                                V
+                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] bg-[#1b1b1b] text-[#fafafa]">
+                                <VantaloomIcon className="h-auto w-[11px]" />
                               </span>
                               <p className="truncate">
                                 {isZh ? (
@@ -450,8 +451,8 @@ export function GatewayAndTrusted() {
                             {/* Agent 状态回执卡片 */}
                             <div className="rounded-[11px] border border-black/[0.07] bg-[#fafafa] p-3.5">
                               <div className="flex items-center gap-2 text-[12px]">
-                                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-emerald-100 text-[9px] font-bold text-emerald-700">
-                                  V
+                                <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[#1b1b1b] text-[#fafafa]">
+                                  <VantaloomIcon className="h-auto w-[11px]" />
                                 </span>
                                 <span className="font-semibold text-[#18181b]">Vantaloom</span>
                                 <span className="text-[#71717a]">
@@ -562,8 +563,8 @@ export function GatewayAndTrusted() {
                     {/* 浮窗顶栏 */}
                     <div className="flex items-center justify-between border-b border-black/[0.06] px-3.5 py-2.5 text-[12px]">
                       <div className="flex items-center gap-2">
-                        <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-[#18181b] text-[9px] font-bold text-white">
-                          V
+                        <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[#1b1b1b] text-[#fafafa]">
+                          <VantaloomIcon className="h-auto w-[11px]" />
                         </span>
                         <span className="font-semibold text-[#18181b]">Vantaloom</span>
                         <span className="text-[#71717a]">Opus 4.6</span>

@@ -378,8 +378,8 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
     nextUpstreams: Array<{ id: string; baseUrl: string; apiKey?: string; enabled: boolean }>,
     nextPriceUsd?: number,
     nextModel?: string,
-  ) => {
-    if (!jevState) return
+  ): Promise<boolean> => {
+    if (!jevState) return false
     setJevBusy(true)
     setNotice(null)
     try {
@@ -392,8 +392,10 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
       setJevPriceUsd(String(microToUsdNum(updated.jev.priceInputMicro)))
       setJevModel(updated.jev.model)
       notify("ok", t("Jev config saved & broadcasted.", "Jev 渠道配置已保存并广播。"))
+      return true
     } catch (err) {
       notify("err", err instanceof Error ? err.message : t("Save failed", "保存失败"))
+      return false
     } finally {
       setJevBusy(false)
     }
@@ -402,12 +404,12 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
   const handleSaveJevMeta = async (e: FormEvent) => {
     e.preventDefault()
     if (!jevState) return
-    await commitJevUpstreams(
+    const ok = await commitJevUpstreams(
       jevState.jev.upstreams.map((u) => ({ id: u.id, baseUrl: u.baseUrl, enabled: u.enabled })),
       Number(jevPriceUsd) || 0,
       jevModel,
     )
-    setJevMetaModalOpen(false)
+    if (ok) setJevMetaModalOpen(false)
   }
 
   const openNewJevUpstream = () => {
@@ -435,20 +437,21 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
       apiKey: undefined as string | undefined,
       enabled: u.enabled,
     }))
+    let ok = false
     if (editingJevUpId) {
       const next = existing.map((u) =>
         u.id === editingJevUpId
           ? { id: u.id, baseUrl: jevUpUrl.trim(), apiKey: jevUpKey.trim() || undefined, enabled: jevUpEnabled }
           : u,
       )
-      await commitJevUpstreams(next)
+      ok = await commitJevUpstreams(next)
     } else {
-      await commitJevUpstreams([
+      ok = await commitJevUpstreams([
         ...existing,
         { id: "", baseUrl: jevUpUrl.trim(), apiKey: jevUpKey.trim(), enabled: jevUpEnabled },
       ])
     }
-    setJevUpModalOpen(false)
+    if (ok) setJevUpModalOpen(false)
   }
 
   const handleMoveJevUpstream = async (idx: number, delta: -1 | 1) => {
@@ -1300,7 +1303,8 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
                     <div className="min-w-0">
                       <p className="truncate font-mono text-[12px] font-semibold text-[#141416]">{fm.id}</p>
                       <p className="text-[11px] text-[#8e8e94]">
-                        {fm.contextK}K {exists ? `· ${t("Already added", "已存在")}` : ""}
+                        {fm.contextK ? `${fm.contextK}K` : t("Context unknown", "上下文未知")}{" "}
+                        {exists ? `· ${t("Already added", "已存在")}` : ""}
                       </p>
                     </div>
                     {!exists && checked && <Check className="h-3.5 w-3.5 shrink-0 text-[#1c57e8]" />}
@@ -1498,7 +1502,7 @@ export function AdminOfficialView({ refreshKey }: { refreshKey: number }) {
               required
               value={jevUpUrl}
               onChange={(e) => setJevUpUrl(e.target.value)}
-              placeholder="https://sg-edge.jev.vantaloom.dev/api/systemone"
+              placeholder="https://sg-edge.jev.example.org/api/systemone"
               className="h-9.5 w-full rounded-[11px] border border-black/[0.08] bg-[#fafafa] px-3.5 font-mono text-[12.5px] outline-none focus:border-[#141416] focus:bg-white"
             />
           </div>

@@ -20,7 +20,7 @@ import (
 	"github.com/vantaloom/hub/internal/store"
 )
 
-// jev 官方渠道（Vantaloom-hub#7）。
+// jev 官方渠道。
 //
 // jev 不是 LLM：一个 POST，收 state + questions，回每个问题的概率与 usage.input_tokens。
 // 所以这条路不改写系统提示、不做流式，只做三件事：鉴权与额度（与模型同一套签名会话、
@@ -98,6 +98,7 @@ func (s *Server) handleAdminSaveJev(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	s.TriggerChannelPingAsync()
 	writeJSON(w, http.StatusOK, map[string]any{"jev": cfg, "available": cfg.Available()})
 }
 
@@ -324,7 +325,7 @@ func (s *Server) recordJevUsage(sess *official.Session, tokens, cost int64, succ
 	})
 }
 
-// ── 变化推送（Vantaloom-hub#8） ──
+// ── 变化推送 ──
 
 // statusCapture 记下处理器写出的状态码，好在成功之后再推送。
 type statusCapture struct {

@@ -14,7 +14,7 @@ import (
 	"github.com/vantaloom/hub/internal/store"
 )
 
-// 问题上报的文本附件（2026-10，Vantaloom#187）：小助手排错时把「近期对话记录 /
+// 问题上报的文本附件：小助手排错时把「近期对话记录 /
 // 工具调用报错 / 初步排查」导出成文本随报告一起上传。截图仍走 images。
 const (
 	maxIssueAttachmentBytes      = 512 << 10 // 单个 512 KB

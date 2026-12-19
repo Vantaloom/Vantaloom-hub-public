@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/vantaloom/hub/internal/ops"
+)
 
 func TestParseCommonFlags_PositionalAndExplicitPort(t *testing.T) {
 	cf, err := parseCommonFlags("start", []string{"--port", "9800", "--public-port", "6058", "--data-dir", t.TempDir()})
@@ -26,8 +30,8 @@ func TestSplitListenHostPortAndLegacyOpsPort(t *testing.T) {
 		t.Fatalf("got %s:%d, want 127.0.0.1:6050", h, p)
 	}
 	h2, p2 := splitListenHostPort(":9800")
-	if h2 != "0.0.0.0" || p2 != 9800 {
-		t.Fatalf("got %s:%d, want 0.0.0.0:9800", h2, p2)
+	if h2 != ops.DefaultPublicHost || p2 != 9800 {
+		t.Fatalf("got %s:%d, want %s:9800", h2, p2, ops.DefaultPublicHost)
 	}
 
 	t.Setenv("HUB_OPS_PORT", "")

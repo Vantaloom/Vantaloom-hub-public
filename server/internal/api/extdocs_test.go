@@ -122,11 +122,11 @@ func TestExtensionDocsEndpoints(t *testing.T) {
 	// llms.txt links every page absolutely.
 	w = httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/extension-docs/llms.txt", nil)
-	req.Host = "vanta.timefiles.online"
+	req.Host = "hub.example.org"
 	s.handleExtensionDocsLLMs(w, req)
 	llms := w.Body.String()
 	for _, doc := range index.Docs {
-		if !strings.Contains(llms, "https://vanta.timefiles.online/api/extension-docs/"+doc.Slug+".md") {
+		if !strings.Contains(llms, "https://hub.example.org/api/extension-docs/"+doc.Slug+".md") {
 			t.Fatalf("llms.txt 缺少 %s 的绝对链接", doc.Slug)
 		}
 	}

@@ -16,7 +16,7 @@ import { MembershipPhysicsFooter } from "./sections/MembershipPhysicsFooter"
 
 function routeFromLocation(pathname: string, hash: string): SiteRoute {
   const cleanHash = hash.replace(/^#\/?/, "").toLowerCase()
-  if (cleanHash === "docs") return "docs"
+  if (cleanHash === "docs" || cleanHash.startsWith("docs/")) return "docs"
   if (cleanHash === "extension" || cleanHash === "extensions" || cleanHash === "plugins") return "extensions"
   if (cleanHash === "account" || cleanHash === "console" || cleanHash === "login" || cleanHash === "register" || cleanHash === "dashboard") {
     return "account"
@@ -37,7 +37,7 @@ export function App() {
 
   const navigate = useCallback((page: SiteRoute, hash?: string) => {
     if (page === "docs") {
-      window.history.pushState(null, "", "/#docs")
+      window.location.hash = hash ? "docs/" + hash : "docs"
       setRoute("docs")
       window.scrollTo({ top: 0 })
       return
@@ -100,7 +100,7 @@ export function App() {
         <div className="min-h-screen bg-[#f4f4f4] text-[#1a1a1a] selection:bg-[#1a1a1a] selection:text-white">
           <Navbar route={route} onNavigate={navigate} />
           {route === "docs" ? (
-            <DocsPage onNavigate={navigate} />
+            <DocsPage />
           ) : route === "extensions" ? (
             <ExtensionsPage onNavigate={navigate} />
           ) : route === "account" ? (

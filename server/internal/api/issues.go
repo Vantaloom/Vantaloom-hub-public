@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -35,20 +37,14 @@ var allowedImageMimes = map[string]bool{
 //
 // An isolated machine (machine token) only reaches the issues it submitted
 // itself — the rest of the account's issues are account data.
-func (s *Server) callerCanAccessIssue(ctx context.Context, userID, issueID string) (bool, int) {
-	ownerID, machineID, err := s.store.GetIssueSubmitter(issueID)
+func (s *Server) callerCanAccessIssue(_ context.Context, userID, issueID string) (bool, int) {
+	ownerID, _, err := s.store.GetIssueSubmitter(issueID)
 	if err != nil {
 		if errors.Is(err, store.ErrIssueNotFound) {
 			return false, http.StatusNotFound
 		}
 		log.Printf("issue owner lookup error: %v", err)
 		return false, http.StatusInternalServerError
-	}
-	if self := isolatedMachineFromContext(ctx); self != "" {
-		if ownerID == userID && machineID == self {
-			return true, http.StatusOK
-		}
-		return false, http.StatusNotFound
 	}
 	if ownerID == userID {
 		return true, http.StatusOK
@@ -90,13 +86,7 @@ func (s *Server) handleCreateIssue(w http.ResponseWriter, r *http.Request) {
 // GET /api/issues — the caller's own issues.
 func (s *Server) handleListIssues(w http.ResponseWriter, r *http.Request) {
 	userID := auth.UserIDFromContext(r.Context())
-	var issues []models.Issue
-	var err error
-	if self := isolatedMachineFromContext(r.Context()); self != "" {
-		issues, err = s.store.ListIssuesByMachine(userID, self)
-	} else {
-		issues, err = s.store.ListIssuesByUser(userID)
-	}
+	issues, err := s.store.ListIssuesByUser(userID)
 	if err != nil {
 		log.Printf("list issues error: %v", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
@@ -178,6 +168,60 @@ func (s *Server) handleUploadIssueImage(w http.ResponseWriter, r *http.Request) 
 		default:
 			writeJSON(w, status, map[string]string{"error": "internal error"})
 		}
+		return
+	}
+
+	// 插件端经账号安全代理转发时只能携带 JSON：接受 dataBase64 截图上传，
+	// 与浏览器 multipart 走同一套大小、类型与数量校验。
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+		var req struct {
+			Filename   string `json:"filename"`
+			Mime       string `json:"mime"`
+			DataBase64 string `json:"dataBase64"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 12<<20)).Decode(&req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+			return
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(req.DataBase64))
+		if err != nil || len(data) == 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "截图数据无效"})
+			return
+		}
+		if len(data) > maxIssueImageBytes {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "图片过大（上限 8MB）"})
+			return
+		}
+		sniff := data
+		if len(sniff) > 512 {
+			sniff = sniff[:512]
+		}
+		detected := http.DetectContentType(sniff)
+		base := detected
+		if i := strings.IndexByte(base, ';'); i >= 0 {
+			base = strings.TrimSpace(base[:i])
+		}
+		if !strings.HasPrefix(base, "image/") || !allowedImageMimes[base] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "仅支持图片文件"})
+			return
+		}
+		count, err := s.store.CountIssueImages(issueID)
+		if err != nil {
+			log.Printf("count issue images error: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			return
+		}
+		if count >= maxIssueImages {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "图片数量已达上限（最多 10 张）"})
+			return
+		}
+		meta, err := s.store.AddIssueImage(issueID, req.Filename, base, data)
+		if err != nil {
+			log.Printf("add issue image error: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal error"})
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"image": meta})
 		return
 	}
 

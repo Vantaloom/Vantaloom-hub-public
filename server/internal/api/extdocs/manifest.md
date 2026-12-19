@@ -406,7 +406,7 @@ POST /view          → {"vtl":"…","title":"…","instance":"…"}   ← 入�
   "network": ["wttr.in", "*.example.com"],               // 出网主机白名单，≤64
   "api": [{ "method": "GET", "path": "/v1/usage/**" }],  // 本机 REST scope，≤32
   "serve": [{ "method": "POST", "path": "/send" }],      // 对外 HTTP 路由，≤32
-  "files": [{ "scheme": "machine", "path": "D:/Projects/x", "write": false }], // machine 的 path 不能为空
+  "files": [{ "scheme": "machine", "path": "D:/Example/x", "write": false }], // machine 的 path 不能为空
   "emitEvents": true,                                    // 发会话事件与视图
   "canvas": false,                                       // 往设计画布加节点（声明了 canvasNodes 就必须要）
   "modelProvider": false,                                // 往「模型和路由」加渠道（声明了 modelProviders 就必须要）⚠️ 高危

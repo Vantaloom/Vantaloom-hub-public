@@ -192,22 +192,35 @@ func TestSecurityAndAnalytics_UsageLogsCooldownAndSLA(t *testing.T) {
 			ErrorDetail: errDetailJSON,
 			CreatedAt:   now.Add(-2 * time.Minute),
 		},
+		{
+			ID:           "u_ok_2",
+			UserID:       adminUser.ID,
+			ModelID:      "deepseek-v3.2",
+			Channel:      "official:DeepSeek",
+			InputTokens:  1200,
+			OutputTokens: 300,
+			CostMicro:    3500,
+			LatencyMs:    1100,
+			TTFTMs:       280,
+			Success:      true,
+			CreatedAt:    now.Add(-1 * time.Minute),
+		},
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Query GET /api/billing/logs
-	logsRec, logsOut := doAuthedJSON(t, s, http.MethodGet, "/api/billing/logs?range=7d&page=1&pageSize=50", tok, nil)
+	// Query GET /api/billing/logs unfiltered
+	logsRec, logsOut := doAuthedJSON(t, s, http.MethodGet, "/api/billing/logs?range=7d&page=1&pageSize=50&tzOffset=480", tok, nil)
 	if logsRec.Code != http.StatusOK {
 		t.Fatalf("billing logs got %d: %s", logsRec.Code, logsRec.Body.String())
 	}
 	items, _ := logsOut["items"].([]any)
-	if len(items) != 2 {
-		t.Fatalf("expected 2 usage log items, got %d", len(items))
+	if len(items) != 3 {
+		t.Fatalf("expected 3 usage log items, got %d", len(items))
 	}
-	// First item is newest (u_err_1 -> errorDetail present), second is u_ok_1 (errorDetail absent!)
-	errItem := items[0].(map[string]any)
-	okItem := items[1].(map[string]any)
+	// Newest is u_ok_2 (ok), second is u_err_1 (errorDetail present), third is u_ok_1 (errorDetail absent!)
+	errItem := items[1].(map[string]any)
+	okItem := items[2].(map[string]any)
 	if errItem["status"] != "error" || errItem["errorDetail"] == nil {
 		t.Fatalf("failed item missing errorDetail: %v", errItem)
 	}
@@ -215,22 +228,28 @@ func TestSecurityAndAnalytics_UsageLogsCooldownAndSLA(t *testing.T) {
 		t.Fatalf("success item must NOT expose errorDetail: %v", okItem)
 	}
 
-	// Reactivate cooldown: 1st call 200, 2nd immediate call 429 with Retry-After
-	r1, _ := doAuthedJSON(t, s, http.MethodPost, "/api/machines/reactivate", tok, nil)
-	if r1.Code != http.StatusOK {
-		t.Fatalf("1st reactivate got %d", r1.Code)
+	// Filtering by one model still returns ALL real models in availableModels
+	filtRec, filtOut := doAuthedJSON(t, s, http.MethodGet, "/api/billing/logs?range=7d&model=deepseek-v3.2&tzOffset=480", tok, nil)
+	if filtRec.Code != http.StatusOK {
+		t.Fatalf("filtered billing logs got %d", filtRec.Code)
 	}
-	r2, r2Out := doAuthedJSON(t, s, http.MethodPost, "/api/machines/reactivate", tok, nil)
-	if r2.Code != http.StatusTooManyRequests || r2.Header().Get("Retry-After") == "" {
-		t.Fatalf("2nd reactivate got %d (%v), want 429 with Retry-After", r2.Code, r2Out)
-	}
-
-	// Relay traffic & Admin SLA & User Relay/Cloud Analytics
-	rtRec, rtOut := doAuthedJSON(t, s, http.MethodGet, "/api/relay/traffic", tok, nil)
-	if rtRec.Code != http.StatusOK || rtOut["monthlyQuotaBytes"] == nil {
-		t.Fatalf("relay traffic got %d (%v)", rtRec.Code, rtOut)
+	filtItems, _ := filtOut["items"].([]any)
+	availModels, _ := filtOut["availableModels"].([]any)
+	if len(filtItems) != 1 || len(availModels) != 2 {
+		t.Fatalf("expected 1 filtered item and 2 availableModels, got items=%d avail=%v", len(filtItems), availModels)
 	}
 
+	// Admin analytics returns real daily rollup series
+	anaRec, anaOut := doAuthedJSON(t, s, http.MethodGet, "/api/admin/usage/analytics?range=7d", tok, nil)
+	if anaRec.Code != http.StatusOK {
+		t.Fatalf("admin usage analytics got %d", anaRec.Code)
+	}
+	dailyPts, _ := anaOut["daily"].([]any)
+	if len(dailyPts) < 7 {
+		t.Fatalf("expected >= 7 daily points in admin analytics, got %v", anaOut["daily"])
+	}
+
+	// Admin SLA endpoint
 	_, _ = st.SaveOfficialProvider(models.OfficialProvider{
 		Name:     "Anthropic-Edge",
 		BaseURL:  "https://api.example.com/v1",
@@ -245,31 +264,15 @@ func TestSecurityAndAnalytics_UsageLogsCooldownAndSLA(t *testing.T) {
 	if len(chans) == 0 {
 		t.Fatalf("expected >= 1 SLA channel, got %v", slaOut)
 	}
-
-	rcRec, rcOut := doAuthedJSON(t, s, http.MethodGet, "/api/admin/users/"+adminUser.ID+"/relay-cloud-analytics", tok, nil)
-	if rcRec.Code != http.StatusOK || rcOut["slaAvailability7dPct"] == nil {
-		t.Fatalf("relay-cloud-analytics got %d (%v)", rcRec.Code, rcOut)
+	if ch0, ok := chans[0].(map[string]any); ok && ch0["endpointPingMs"] != float64(0) {
+		t.Fatalf("expected unmeasured endpointPingMs=0, got %v", ch0["endpointPingMs"])
 	}
 
-	// Priority order sync via preferences -> overlay/config
-	_, _ = doAuthedJSON(t, s, http.MethodPut, "/api/user/preferences", tok, map[string]any{
-		"data": map[string]any{
-			"connection": map[string]any{
-				"direct":        true,
-				"p2p":           true,
-				"relay":         false,
-				"priorityOrder": []string{"p2p", "direct"},
-			},
-		},
-		"updatedAt": now.Format(time.RFC3339),
-	})
-	ovRec, ovOut := doAuthedJSON(t, s, http.MethodGet, "/api/overlay/config", tok, nil)
-	if ovRec.Code != http.StatusOK {
-		t.Fatalf("overlay/config got %d", ovRec.Code)
-	}
-	connCfg, _ := ovOut["connection"].(map[string]any)
-	prio, _ := connCfg["priorityOrder"].([]any)
-	if len(prio) != 2 || prio[0] != "p2p" || prio[1] != "direct" {
-		t.Fatalf("overlay/config priorityOrder mismatch: %v", connCfg)
+	// Verify removed CloudSpace / Relay / Sync routes return 404 (not 200 fallback)
+	for _, removed := range []string{"/api/relay/traffic", "/api/cloud-space/status", "/api/user/preferences"} {
+		remRec, _ := doAuthedJSON(t, s, http.MethodGet, removed, tok, nil)
+		if remRec.Code != http.StatusNotFound {
+			t.Fatalf("removed endpoint %s returned %d, want 404", removed, remRec.Code)
+		}
 	}
 }

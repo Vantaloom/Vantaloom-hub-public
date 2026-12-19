@@ -9,7 +9,7 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// Vantaloom-hub#13：管理员直接开通，规则与兑换套餐码相同——新开从现在起算、同套餐顺延、
+// 管理员直接开通，规则与兑换套餐码相同——新开从现在起算、同套餐顺延、
 // 换套餐立即生效且窗口清零；周期数有上下限；记审计。
 func TestAdminGrantPlan(t *testing.T) {
 	s := newTestStore(t)

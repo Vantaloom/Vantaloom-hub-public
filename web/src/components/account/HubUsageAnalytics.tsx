@@ -28,26 +28,37 @@ import {
   type UsageRequestLog,
 } from "../../lib/hubApi"
 
-const MODEL_COLORS: Record<string, string> = {
-  "claude-sonnet-4-6": VTL_PALETTE.vermilion,
-  "gpt-5.4": VTL_PALETTE.cobalt,
-  "gemini-2.5-pro": VTL_PALETTE.emerald,
-  "claude-opus-4-6": VTL_PALETTE.violet,
-}
+const MODEL_PALETTE = [
+  VTL_PALETTE.vermilion,
+  VTL_PALETTE.cobalt,
+  VTL_PALETTE.emerald,
+  VTL_PALETTE.violet,
+  VTL_PALETTE.amber,
+  "#0891b2",
+  "#e11d48",
+  "#4f46e5",
+]
 
-function modelColor(model: string): string {
-  return MODEL_COLORS[model] ?? VTL_PALETTE.amber
+function hashModelColor(model: string): string {
+  let h = 2166136261
+  for (let i = 0; i < model.length; i++) {
+    h ^= model.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return MODEL_PALETTE[Math.abs(h) % MODEL_PALETTE.length] ?? VTL_PALETTE.amber
 }
 
 function formatCompactTokens(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0"
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 1 : 2)}M`
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}K`
-  return `${n}`
+  return `${Math.round(n)}`
 }
 
 function formatMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "—"
   if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`
-  return `${ms}ms`
+  return `${Math.round(ms)}ms`
 }
 
 function formatLogTime(iso: string, range: "today" | "24h" | "7d"): string {
@@ -67,7 +78,13 @@ type RangeKey = "today" | "24h" | "7d"
 type StatusKey = "all" | "ok" | "error"
 type MetricKey = "tokens" | "cost" | "requests"
 
-export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}) {
+export function HubUsageAnalytics({
+  adminUserId,
+  catalogModels,
+}: {
+  adminUserId?: string
+  catalogModels?: Array<{ id: string; displayName?: string }>
+} = {}) {
   const { locale, t } = useLocale()
   const [range, setRange] = useState<RangeKey>("7d")
   const [modelFilter, setModelFilter] = useState<string>("ALL")
@@ -138,6 +155,61 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
 
   const maxBucketTotal = useMemo(() => Math.max(...buckets.map((b) => b.total), 1), [buckets])
   const maxHeat = useMemo(() => Math.max(...heatmapCells.flat(), 1), [heatmapCells])
+  const maxModelTps = useMemo(() => Math.max(...modelStats.map((m) => m.avgTps), 100), [modelStats])
+
+  const catalogNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const cm of catalogModels ?? []) {
+      if (cm.id) map.set(cm.id, cm.displayName?.trim() || cm.id)
+    }
+    return map
+  }, [catalogModels])
+
+  const knownModelIds = useMemo(() => {
+    const seen = new Set<string>()
+    const ordered: string[] = []
+    const push = (id: string | undefined) => {
+      const clean = id?.trim()
+      if (!clean || seen.has(clean)) return
+      seen.add(clean)
+      ordered.push(clean)
+    }
+    for (const id of logPage?.availableModels ?? []) push(id)
+    for (const ms of modelStats) push(ms.model)
+    for (const cm of catalogModels ?? []) push(cm.id)
+    if (modelFilter !== "ALL") push(modelFilter)
+    return ordered
+  }, [logPage?.availableModels, modelStats, catalogModels, modelFilter])
+
+  const modelColorMap = useMemo(() => {
+    const map = new Map<string, string>()
+    knownModelIds.forEach((id, idx) => {
+      map.set(id, MODEL_PALETTE[idx % MODEL_PALETTE.length]!)
+    })
+    return map
+  }, [knownModelIds])
+
+  const modelColor = useCallback(
+    (model: string) => modelColorMap.get(model) ?? hashModelColor(model),
+    [modelColorMap],
+  )
+
+  const modelLabel = useCallback(
+    (id: string) => catalogNameById.get(id) ?? (id === "jev" ? "Jev" : id),
+    [catalogNameById],
+  )
+
+  const modelFilterOptions = useMemo(
+    () => [
+      { value: "ALL", label: t("All models", "全部模型") },
+      ...knownModelIds.map((id) => ({
+        value: id,
+        label: modelLabel(id),
+        dotColor: modelColor(id),
+      })),
+    ],
+    [knownModelIds, modelLabel, modelColor, t],
+  )
 
   const handleExportCsv = () => {
     const headers = [
@@ -252,13 +324,7 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
               value={modelFilter}
               onChange={setModelFilter}
               ariaLabel={t("Filter by model", "按模型筛选")}
-              options={[
-                { value: "ALL", label: t("All models", "全部模型") },
-                { value: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", dotColor: VTL_PALETTE.vermilion },
-                { value: "gpt-5.4", label: "GPT-5.4", dotColor: VTL_PALETTE.cobalt },
-                { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro", dotColor: VTL_PALETTE.emerald },
-                { value: "claude-opus-4-6", label: "Claude Opus 4.6", dotColor: VTL_PALETTE.violet },
-              ]}
+              options={modelFilterOptions}
             />
 
             <div className="inline-flex items-center gap-0.5 rounded-[10px] border border-black/[0.08] bg-white p-0.5">
@@ -486,6 +552,10 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
                     </div>
                   )
                 })
+              ) : buckets.length === 0 ? (
+                <div className="flex h-full w-full items-center justify-center text-[12px] text-[#8e8e94]">
+                  {t("No data in range", "当前范围暂无数据")}
+                </div>
               ) : (
                 <svg viewBox="0 0 400 160" className="h-full w-full overflow-visible">
                   {(() => {
@@ -585,32 +655,36 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
             <span className="text-[11px] text-[#8e8e94]">{t("TPS · TTFT · Reqs", "速率 · 首字 · 请求")}</span>
           </div>
           <div className="space-y-2.5">
-            {modelStats.map((ms) => {
-              const barPct = Math.min(100, Math.round((ms.avgTps / 210) * 100))
-              return (
-                <div key={ms.model} className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[12px]">
-                    <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[#141416]">
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full"
-                        style={{ backgroundColor: modelColor(ms.model) }}
+            {modelStats.length === 0 ? (
+              <p className="py-10 text-center text-[12px] text-[#8e8e94]">{t("No data in range", "当前范围暂无数据")}</p>
+            ) : (
+              modelStats.map((ms) => {
+                const barPct = ms.avgTps > 0 ? Math.max(4, Math.min(100, Math.round((ms.avgTps / maxModelTps) * 100))) : 0
+                return (
+                  <div key={ms.model} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-[#141416]">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: modelColor(ms.model) }}
+                        />
+                        <span className="truncate">{modelLabel(ms.model)}</span>
+                      </span>
+                      <span className="shrink-0 font-mono text-[11.5px] text-[#52525b]">
+                        <strong className="text-[#141416]">{ms.avgTps}</strong> tok/s · {formatMs(ms.avgTtftMs)} ·{" "}
+                        {ms.requests}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#f4f5f7]">
+                      <div
+                        style={{ width: `${barPct}%`, backgroundColor: modelColor(ms.model) }}
+                        className="h-full rounded-full opacity-85"
                       />
-                      <span className="truncate">{ms.model}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[11.5px] text-[#52525b]">
-                      <strong className="text-[#141416]">{ms.avgTps}</strong> tok/s · {formatMs(ms.avgTtftMs)} ·{" "}
-                      {ms.requests}
-                    </span>
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#f4f5f7]">
-                    <div
-                      style={{ width: `${barPct}%`, backgroundColor: modelColor(ms.model) }}
-                      className="h-full rounded-full opacity-85"
-                    />
-                  </div>
-                </div>
-              )
-            })}
+                )
+              })
+            )}
           </div>
         </PrismCard>
 
@@ -725,6 +799,7 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
                       key={row.id}
                       row={row}
                       range={range}
+                      color={modelColor(row.model)}
                       isExpanded={isExpanded}
                       onToggleExpand={() =>
                         isFail && setExpandedFailId((cur) => (cur === row.id ? null : row.id))
@@ -823,20 +898,40 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
               <span>{t("Prev", "上一页")}</span>
             </button>
 
-            {Array.from({ length: logPage?.totalPages ?? 1 }, (_, i) => i + 1).map((pNum) => (
-              <button
-                key={pNum}
-                type="button"
-                onClick={() => setPage(pNum)}
-                className={`h-8 min-w-[32px] rounded-[9px] font-mono text-[12px] font-semibold transition ${
-                  pNum === logPage?.page
-                    ? "bg-[#141416] text-white"
-                    : "border border-black/[0.08] bg-white text-[#52525b] hover:border-black/25"
-                }`}
-              >
-                {pNum}
-              </button>
-            ))}
+            {(() => {
+              const totalP = logPage?.totalPages ?? 1
+              const curP = logPage?.page ?? 1
+              const pages: Array<number | "ellipsis"> = []
+              if (totalP <= 7) {
+                for (let i = 1; i <= totalP; i++) pages.push(i)
+              } else {
+                pages.push(1)
+                if (curP > 3) pages.push("ellipsis")
+                for (let i = Math.max(2, curP - 1); i <= Math.min(totalP - 1, curP + 1); i++) pages.push(i)
+                if (curP < totalP - 2) pages.push("ellipsis")
+                pages.push(totalP)
+              }
+              return pages.map((pNum, idx) =>
+                pNum === "ellipsis" ? (
+                  <span key={`el-${idx}`} className="px-1 font-mono text-[12px] text-[#8e8e94]">
+                    …
+                  </span>
+                ) : (
+                  <button
+                    key={pNum}
+                    type="button"
+                    onClick={() => setPage(pNum)}
+                    className={`h-8 min-w-[32px] rounded-[9px] font-mono text-[12px] font-semibold transition ${
+                      pNum === curP
+                        ? "bg-[#141416] text-white"
+                        : "border border-black/[0.08] bg-white text-[#52525b] hover:border-black/25"
+                    }`}
+                  >
+                    {pNum}
+                  </button>
+                ),
+              )
+            })()}
 
             <button
               type="button"
@@ -857,11 +952,13 @@ export function HubUsageAnalytics({ adminUserId }: { adminUserId?: string } = {}
 function LogTableRow({
   row,
   range,
+  color,
   isExpanded,
   onToggleExpand,
 }: {
   row: UsageRequestLog
   range: RangeKey
+  color: string
   isExpanded: boolean
   onToggleExpand: () => void
 }) {
@@ -883,7 +980,7 @@ function LogTableRow({
           <span className="inline-flex items-center gap-1.5">
             <span
               className="h-2 w-2 shrink-0 rounded-full"
-              style={{ backgroundColor: modelColor(row.model) }}
+              style={{ backgroundColor: color }}
             />
             <span>{row.model}</span>
           </span>

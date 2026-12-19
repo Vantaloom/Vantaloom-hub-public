@@ -84,7 +84,7 @@ type Server struct {
 	pending   map[string]chan hubCallResult
 
 	// lastGone 记每台机器最近一次断开信令的时刻（mu 保护）。官方渠道判「这台机器
-	// 在不在线」时给短暂断线留宽限（Vantaloom-hub#6）：WS 重连的那几秒里发出的请求
+	// 在不在线」时给短暂断线留宽限：WS 重连的那几秒里发出的请求
 	// 不该被拒。
 	lastGone map[string]time.Time
 }
@@ -153,9 +153,7 @@ type SignalMessage struct {
 func NewServer() *Server {
 	return &Server{
 		upgrader: websocket.Upgrader{
-			CheckOrigin: func(r *http.Request) bool {
-				return true // In production, validate origin
-			},
+			// Gorilla checks browser Origin against Host. Native clients may omit Origin.
 			ReadBufferSize:  1024,
 			WriteBufferSize: 1024,
 		},
@@ -209,7 +207,7 @@ func (s *Server) BroadcastMachineIsolation(userID, machineID string, isolated bo
 	}
 }
 
-// BroadcastOfficial 通知在线机器官方渠道有变化（Vantaloom-hub#8）：msgType 是
+// BroadcastOfficial 通知在线机器官方渠道有变化：msgType 是
 // "official-catalog-changed"（目录 / 价格 / 套餐变了，userID 为空 = 所有账号）或
 // "official-subscription-changed"（某个账号的订阅变了，只发给这个账号的机器）。
 // 客户端收到后立刻重新拉目录；旧客户端走 unknown type 分支，靠自己的轮询兜底。
@@ -849,7 +847,7 @@ func (s *Server) broadcastPresenceGone(machineID, userID string) {
 
 // BroadcastMachineRenamed 通知同账号所有在线机器：某台机器被改名（name_custom）。
 // 对端收到后立即刷新 workgroup 目录——否则改名后要等 60s 心跳轮询才看到新名，
-// 用户在 hub 页面改完名、客户端却迟迟不更新（2026-08-16 用户反馈）。
+// 用户在 hub 页面改完名、客户端却迟迟不更新。
 // 广播不发给被改名机器自己（它不通过 peer 目录看自己）。改名是罕见操作，
 // 广播成本可忽略；对端收不到（离线）自然退回 60s 心跳轮询。
 func (s *Server) BroadcastMachineRenamed(userID, machineID, name string) {

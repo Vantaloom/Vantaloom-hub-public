@@ -11,7 +11,7 @@ import (
 	"github.com/vantaloom/hub/internal/store"
 )
 
-// 管理员直接管一个用户的订阅（Vantaloom-hub#13）：看额度明细、不经兑换码直接开通 / 续期。
+// 管理员直接管一个用户的订阅：看额度明细、不经兑换码直接开通 / 续期。
 
 // adminUsageLookback 是用户没有订阅（或没有 7 天窗口）时，额度明细里用量统计往回看多久。
 const adminUsageLookback = 7 * 24 * time.Hour

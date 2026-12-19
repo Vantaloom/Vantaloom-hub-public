@@ -104,6 +104,47 @@ func loadExtensionDocs() []extensionDoc {
 	return docs
 }
 
+// parseFrontmatter extracts simple YAML key: value pairs from a leading ---...--- block.
+func parseFrontmatter(raw []byte) map[string]string {
+	out := map[string]string{}
+	text := strings.TrimPrefix(string(raw), "\ufeff")
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	if !strings.HasPrefix(strings.TrimLeft(normalized, " \t\n"), "---") {
+		return out
+	}
+	lines := strings.Split(normalized, "\n")
+	start := -1
+	for i, ln := range lines {
+		if strings.TrimSpace(ln) == "---" {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return out
+	}
+	for i := start + 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "---" {
+			break
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		idx := strings.IndexByte(trimmed, ':')
+		if idx <= 0 {
+			continue
+		}
+		k := strings.TrimSpace(trimmed[:idx])
+		v := strings.TrimSpace(trimmed[idx+1:])
+		v = strings.Trim(v, `"'`)
+		if k != "" {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // stripFrontmatter removes a leading ---…--- block, returning the prose. When
 // there is no frontmatter the input is returned unchanged.
 func stripFrontmatter(text string) string {

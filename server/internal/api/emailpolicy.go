@@ -8,13 +8,6 @@ import (
 	"strings"
 )
 
-// defaultRegisterEmailDomains 是注册时接受的邮箱后缀（2026-10-18 用户裁定：只收主流邮箱）。
-//
-// 背景：10-14/15 那轮脚本探测用的全是能随手批量造的地址（proton、随机 gmail、自家
-// 域名 admin@…）。白名单本身挡不住「真去开一堆 gmail」的人——那靠邮箱验证码；
-// 它挡的是自建域名 / 一次性邮箱 / 隐私转发邮箱这些零成本来源。proton 刻意不在内：
-// 探测号用的正是它。
-//
 // 部署可用 HUB_REGISTER_EMAIL_DOMAINS 整份覆盖（逗号分隔；"*" = 不限后缀，给自建 Hub）。
 var defaultRegisterEmailDomains = []string{
 	// 腾讯

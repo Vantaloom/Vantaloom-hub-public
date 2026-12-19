@@ -367,4 +367,4 @@ curl -s $BASE/v1/plugins/$ID/logs
 | `GET /api/extension-docs/all.md` | 全部文档拼接成一篇，一次取回 |
 | `GET /api/extension-docs/llms.txt` | llms.txt 约定的纯文本索引 |
 
-基址是 Hub：`https://vanta.timefiles.online`。
+基址是 Hub：`https://hub.example.org`。

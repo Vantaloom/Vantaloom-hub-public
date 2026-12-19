@@ -11,10 +11,10 @@ import (
 
 	"github.com/vantaloom/hub/internal/api"
 	"github.com/vantaloom/hub/internal/auth"
+	"github.com/vantaloom/hub/internal/directtls"
 	"github.com/vantaloom/hub/internal/edgebridge"
 	"github.com/vantaloom/hub/internal/models"
 	"github.com/vantaloom/hub/internal/netstats"
-	"github.com/vantaloom/hub/internal/relay"
 	"github.com/vantaloom/hub/internal/signaling"
 	"github.com/vantaloom/hub/internal/store"
 )
@@ -27,10 +27,7 @@ func TestOps_IngressEdgeBridgeSearchAndTrafficAudit(t *testing.T) {
 	}
 	defer st.Close()
 
-	t.Setenv("LOOM_RELAY_WSS_URL", "wss://vanta.example.org/api/loom-relay")
-	t.Setenv("HUB_SPACE_HOST", "cloud.example.org")
-	t.Setenv("LOOM_RELAY_QUIC_ADDR", "203.0.113.8:7343")
-	t.Setenv("LOOM_RELAY_QUIC_ADVERTISE", "off")
+	t.Setenv("HUB_PUBLIC_URL", "https://vanta.example.org")
 	t.Setenv("VANTALOOM_HUB_SEARCH_KEY", "sk-secret-search-key-9999")
 
 	cfgPath := filepath.Join(tmp, "hub-config.json")
@@ -41,7 +38,7 @@ func TestOps_IngressEdgeBridgeSearchAndTrafficAudit(t *testing.T) {
 	if !SeedIngressAndSearchFromEnvIfUnset(st, cfg) {
 		t.Fatal("expected SeedIngressAndSearchFromEnvIfUnset to seed from env")
 	}
-	if cfg.PublicURL != "https://vanta.example.org" || cfg.Ingress.CloudSpaceHost != "cloud.example.org" || cfg.Ingress.AdvertiseQUIC {
+	if cfg.PublicURL != "https://vanta.example.org" {
 		t.Fatalf("unexpected seeded config: %+v", cfg)
 	}
 
@@ -59,17 +56,17 @@ func TestOps_IngressEdgeBridgeSearchAndTrafficAudit(t *testing.T) {
 	})
 
 	sig := signaling.NewServer()
-	relaySrv := relay.NewServer("")
-	relaySrv.SetKeyFile(filepath.Join(tmp, "relay-key.pem"))
-	relaySrv.SetStatsTracker(tracker)
-	relaySrv.SetDirectHandler("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	directSrv := directtls.NewServer()
+	directSrv.SetKeyFile(filepath.Join(tmp, "direct-tls-key.pem"))
+	directSrv.SetStatsTracker(tracker)
+	directSrv.SetDirectHandler("/api/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	apiSrv := api.NewServer(st, sig, relaySrv, filepath.Join(tmp, "skills"), filepath.Join(tmp, "plugins"), cfg.Search.Endpoint, "")
+	apiSrv := api.NewServer(st, sig, nil, "", filepath.Join(tmp, "plugins"), cfg.Search.Endpoint, "")
 	apiSrv.SetStatsTracker(tracker)
 	ApplySearchToRuntime(st, apiSrv, cfg)
-	if err := ApplyIngressToRuntime(ctx, relaySrv, apiSrv, cfg); err != nil {
+	if err := ApplyIngressToRuntime(ctx, directSrv, apiSrv, cfg); err != nil {
 		t.Fatalf("ApplyIngressToRuntime: %v", err)
 	}
 
@@ -83,10 +80,10 @@ func TestOps_IngressEdgeBridgeSearchAndTrafficAudit(t *testing.T) {
 	}
 
 	opsSrv := NewServer(ServerOptions{
-		Store:       st,
-		APIServer:   apiSrv,
-		RelayServer: relaySrv,
-		EdgeBridge:  ebSvc,
+		Store:      st,
+		APIServer:  apiSrv,
+		DirectTLS:  directSrv,
+		EdgeBridge: ebSvc,
 		NetStats:    tracker,
 		RuntimeCtx:  ctx,
 		Config:      cfg,
@@ -116,17 +113,15 @@ func TestOps_IngressEdgeBridgeSearchAndTrafficAudit(t *testing.T) {
 		"directEnabled":    true,
 		"directPublicAddr": "203.0.113.8:443",
 		"directListenPort": directPort,
-		"cloudSpaceHost":   "space.vanta.example.org",
 		"stunAddrs":        DefaultStunAddrs,
-		"advertiseQuic":    false,
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT /api/ops/ingress failed: %d %v", rec.Code, ingOut)
 	}
-	defer relaySrv.StopWSSDirect()
+	defer directSrv.StopDirect()
 	ingMap := ingOut["ingress"].(map[string]any)
-	if ingMap["directRunning"] != true || len(ingMap["relaySpki"].(string)) != 64 {
-		t.Fatalf("expected directRunning=true and 64-hex relaySpki, got %v", ingMap)
+	if ingMap["directRunning"] != true || len(ingMap["directSpki"].(string)) != 64 {
+		t.Fatalf("expected directRunning=true and 64-hex directSpki, got %v", ingMap)
 	}
 
 	// 2. 负向测试：香港边缘隧道拒绝 SSH 参数注入

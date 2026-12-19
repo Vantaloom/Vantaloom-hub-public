@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// 假的 GitHub API + npm registry，形状照抄真实回答（2026-10-28 核对过的字段）。
+// 模拟桌面下载仓和移动仓的 GitHub Releases 响应。
 func fakeDownloadUpstream(t *testing.T, hits *atomic.Int32, fail *atomic.Bool) *httptest.Server {
 	t.Helper()
 	gh := "https://github.com/Vantaloom/"
@@ -21,15 +21,15 @@ func fakeDownloadUpstream(t *testing.T, hits *atomic.Int32, fail *atomic.Bool) *
 			return
 		}
 		switch r.URL.Path {
-		case "/repos/Vantaloom/Vantaloom-desktop/releases/latest":
+		case "/repos/Vantaloom/Vantaloom-releases/releases/latest":
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"tag_name": "desktop-build5-f64513e",
-				"html_url": gh + "Vantaloom-desktop/releases/tag/desktop-build5-f64513e",
+				"tag_name": "v1.0.0",
+				"html_url": gh + "Vantaloom-releases/releases/tag/v1.0.0",
 				"assets": []map[string]any{
-					{"name": "Vantaloom-macos-universal-build5-f64513e.dmg", "size": 9863853,
-						"browser_download_url": gh + "Vantaloom-desktop/releases/download/desktop-build5-f64513e/Vantaloom-macos-universal-build5-f64513e.dmg"},
-					{"name": "Vantaloom-windows-amd64-portable-build5-f64513e.zip", "size": 5171021,
-						"browser_download_url": gh + "Vantaloom-desktop/releases/download/desktop-build5-f64513e/Vantaloom-windows-amd64-portable-build5-f64513e.zip"},
+					{"name": "vantaloom-seed-darwin-arm64.tar.gz", "size": 9863853,
+						"browser_download_url": gh + "Vantaloom-releases/releases/download/v1.0.0/vantaloom-seed-darwin-arm64.tar.gz"},
+					{"name": "vantaloom-seed-windows-amd64.zip", "size": 5171021,
+						"browser_download_url": gh + "Vantaloom-releases/releases/download/v1.0.0/vantaloom-seed-windows-amd64.zip"},
 				},
 			})
 		case "/repos/Vantaloom/Vantaloom-app/releases":
@@ -48,8 +48,6 @@ func fakeDownloadUpstream(t *testing.T, hits *atomic.Int32, fail *atomic.Bool) *
 					{"name": "vantaloom-build248-cf4962c.apk", "size": 2, "browser_download_url": gh + "Vantaloom-app/releases/download/apk-build248-cf4962c/vantaloom-build248-cf4962c.apk"},
 				}},
 			})
-		case "/-/package/@vantaloom/runtime-win32-x64/dist-tags":
-			_ = json.NewEncoder(w).Encode(map[string]string{"latest": "0.23.7"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -58,8 +56,21 @@ func fakeDownloadUpstream(t *testing.T, hits *atomic.Int32, fail *atomic.Bool) *
 
 func testDownloadsCache(url string) *downloadsCache {
 	c := newDownloadsCache()
-	c.githubAPI, c.npmRegistry = url, url
+	c.githubAPI = url
 	return c
+}
+
+func TestLatestDownloadsWithoutRelease(t *testing.T) {
+	var hits atomic.Int32
+	var fail atomic.Bool
+	fail.Store(true)
+	up := fakeDownloadUpstream(t, &hits, &fail)
+	defer up.Close()
+
+	info := testDownloadsCache(up.URL).get(context.Background())
+	if info.Version != "" || len(info.Seeds) != 0 || info.InstallPS1 != "" || info.InstallSH != "" {
+		t.Fatalf("unexpected desktop release: %+v", info)
+	}
 }
 
 func TestLatestDownloadsPicksEachPlatform(t *testing.T) {
@@ -69,7 +80,7 @@ func TestLatestDownloadsPicksEachPlatform(t *testing.T) {
 	defer up.Close()
 
 	info := testDownloadsCache(up.URL).get(context.Background())
-	if info.Version != "0.23.7" {
+	if info.Version != "1.0.0" {
 		t.Fatalf("version = %q", info.Version)
 	}
 	check := func(label string, a *downloadAsset, name string) {
@@ -81,8 +92,8 @@ func TestLatestDownloadsPicksEachPlatform(t *testing.T) {
 			t.Fatalf("%s missing page/tag/size: %+v", label, a)
 		}
 	}
-	check("windows", info.Windows, "Vantaloom-windows-amd64-portable-build5-f64513e.zip")
-	check("macos", info.MacOS, "Vantaloom-macos-universal-build5-f64513e.dmg")
+	check("windows", info.Windows, "vantaloom-seed-windows-amd64.zip")
+	check("macos", info.MacOS, "vantaloom-seed-darwin-arm64.tar.gz")
 	check("android", info.Android, "vantaloom-build249-f157059.apk")
 	check("ios", info.IOS, "Vantaloom-ios-unsigned-nonode-build19-f157059.ipa")
 }
@@ -110,7 +121,7 @@ func TestLatestDownloadsKeepsLastGoodAndThrottles(t *testing.T) {
 	c.checked = time.Now().Add(-2 * downloadsFreshFor)
 	c.mu.Unlock()
 	stale := c.get(context.Background())
-	if stale.Windows == nil || stale.Android == nil || stale.Version != "0.23.7" {
+	if stale.Windows == nil || stale.Android == nil || stale.Version != "1.0.0" {
 		t.Fatalf("upstream down must keep last good answer, got %+v", stale)
 	}
 	afterFail := hits.Load()
@@ -124,20 +135,21 @@ func TestLatestDownloadsKeepsLastGoodAndThrottles(t *testing.T) {
 func TestLatestDownloadsRejectsForeignURLs(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"tag_name": "desktop-build9-x",
+			"tag_name": "v1.0.0",
 			"html_url": "https://evil.example/release",
 			"assets": []map[string]any{
-				{"name": "Vantaloom-windows-amd64-portable.zip", "size": 1, "browser_download_url": "https://evil.example/x.zip"},
-				{"name": "Vantaloom-macos-universal.dmg", "size": 1, "browser_download_url": "https://github.com/Vantaloom/Vantaloom-desktop/releases/download/t/m.dmg"},
+				{"name": "vantaloom-seed-windows-amd64.zip", "size": 1, "browser_download_url": "https://evil.example/x.zip"},
+				{"name": "vantaloom-seed-darwin-arm64.tar.gz", "size": 1, "browser_download_url": "https://github.com/Vantaloom/Vantaloom-releases/releases/download/v1.0.0/vantaloom-seed-darwin-arm64.tar.gz"},
 			},
 		})
 	}))
 	defer up.Close()
 
-	win, mac, err := testDownloadsCache(up.URL).fetchDesktop(context.Background())
+	seeds, err := testDownloadsCache(up.URL).fetchDesktop(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
+	win, mac := seeds["windows-amd64"], seeds["darwin-arm64"]
 	if win != nil {
 		t.Fatalf("foreign download URL must be dropped, got %+v", win)
 	}

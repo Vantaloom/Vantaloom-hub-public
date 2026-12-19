@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { AnimatePresence, motion } from "motion/react"
 import {
   AlertTriangle,
@@ -182,6 +182,7 @@ export function PrismSelect<T extends string>({
   className = "",
   align = "left",
   fullWidth = false,
+  above = false,
 }: {
   value: T
   options: PrismSelectOption<T>[]
@@ -191,8 +192,22 @@ export function PrismSelect<T extends string>({
   className?: string
   align?: "left" | "right"
   fullWidth?: boolean
+  above?: boolean
 }) {
   const [open, setOpen] = useState(false)
+  const listId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [active, setActive] = useState(0)
+
+  function showOptions() {
+    setActive(Math.max(0, options.findIndex((option) => option.value === value)))
+    setOpen(true)
+  }
+
+  useEffect(() => {
+    if (open) document.getElementById(listId + "-" + active)?.scrollIntoView({ block: "nearest" })
+  }, [open, active, listId])
+
   const rootRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -216,14 +231,49 @@ export function PrismSelect<T extends string>({
   const selected = options.find((o) => o.value === value) ?? options[0]
 
   return (
-    <div ref={rootRef} className={`relative ${fullWidth ? "block w-full" : "inline-block"} ${className}`}>
+    <div
+      ref={rootRef}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false)
+      }}
+      className={`relative ${fullWidth ? "block w-full" : "inline-block"} ${className}`}>
       <motion.button
         type="button"
         whileTap={{ scale: 0.97 }}
+        ref={triggerRef}
+        role="combobox"
         aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open ? listId + "-" + active : undefined}
+        onKeyDown={(event) => {
+          const key = event.key
+          if (!options.length) return
+          if (key === "Escape" && open) {
+            event.stopPropagation()
+            setOpen(false)
+            return
+          }
+          if (key === "Enter" || key === " ") {
+            event.preventDefault()
+            if (event.repeat) return
+            if (!open) {
+              showOptions()
+              return
+            }
+            if (options[active]) onChange(options[active].value)
+            setOpen(false)
+            return
+          }
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(key)) return
+          event.preventDefault()
+          if (!open) showOptions()
+          if (key === "Home") setActive(0)
+          else if (key === "End") setActive(options.length - 1)
+          else if (open) setActive((i) => Math.max(0, Math.min(options.length - 1, i + (key === "ArrowDown" ? 1 : -1))))
+        }}
         aria-expanded={open}
         aria-label={ariaLabel}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => open ? setOpen(false) : showOptions()}
         className={`inline-flex h-8.5 w-full items-center justify-between gap-2 rounded-[10px] border bg-white px-3 text-[12px] font-medium text-[#141416] shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition ${
           open ? "border-[#141416]/30 ring-2 ring-[#141416]/[0.06]" : "border-black/[0.08] hover:border-black/20"
         }`}
@@ -250,29 +300,36 @@ export function PrismSelect<T extends string>({
       <AnimatePresence>
         {open && (
           <motion.div
+            id={listId}
             role="listbox"
+            aria-label={ariaLabel}
             initial={{ opacity: 0, y: -4, scale: 0.97 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.97 }}
             transition={{ duration: 0.16, ease: PRISM_EASE_STANDARD }}
-            className={`absolute top-full z-50 mt-1.5 min-w-full w-max max-w-[calc(100vw-2rem)] overflow-hidden rounded-[14px] border border-black/[0.08] bg-white p-1 shadow-[0_18px_44px_-12px_rgba(20,20,22,0.22),0_2px_8px_rgba(0,0,0,0.06)] ${
+            className={`absolute ${above ? "bottom-full mb-1.5" : "top-full mt-1.5"} z-50 min-w-full w-max max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-xl ${
               align === "right" ? "right-0" : "left-0"
             }`}
           >
             <div className="no-scrollbar max-h-[240px] overflow-y-auto">
-              {options.map((opt) => {
+              {options.map((opt, index) => {
                 const isSelected = opt.value === value
                 return (
                   <button
                     key={opt.value}
                     type="button"
+                    id={listId + "-" + index}
                     role="option"
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onPointerMove={() => setActive(index)}
                     aria-selected={isSelected}
                     onClick={() => {
+                      triggerRef.current?.focus()
                       onChange(opt.value)
                       setOpen(false)
                     }}
-                    className={`flex w-full items-center justify-between gap-2.5 rounded-[9px] px-2.5 py-1.5 text-left text-[12.5px] transition ${
+                    className={`flex w-full items-center justify-between gap-2.5 rounded-lg ${index === active ? "ring-1 ring-inset ring-black/20" : ""} px-2.5 py-1.5 text-left text-xs transition ${
                       isSelected
                         ? "bg-[#141416]/[0.06] font-semibold text-[#141416]"
                         : "font-medium text-[#52525b] hover:bg-black/[0.04] hover:text-[#141416]"

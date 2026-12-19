@@ -9,7 +9,7 @@ import (
 	"github.com/vantaloom/hub/internal/models"
 )
 
-// 管理员直接管订阅（Vantaloom-hub#13）：不经兑换码开通 / 续期，以及看一个用户的额度明细。
+// 管理员直接管订阅：不经兑换码开通 / 续期，以及看一个用户的额度明细。
 
 // MaxGrantCycles 是一次直接开通最多给几个周期。
 const MaxGrantCycles = 24

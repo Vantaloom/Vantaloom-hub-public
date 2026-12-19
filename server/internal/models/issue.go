@@ -45,3 +45,14 @@ type IssueImageMeta struct {
 	Filename string `json:"filename"`
 	Mime     string `json:"mime"`
 }
+
+// IssueComment is one user/admin reply in an issue conversation.
+type IssueComment struct {
+	ID         string    `json:"id"`
+	IssueID    string    `json:"issueId"`
+	UserID     string    `json:"userId"`
+	AuthorName string    `json:"authorName"`
+	Admin      bool      `json:"admin"`
+	Content    string    `json:"content"`
+	CreatedAt  time.Time `json:"createdAt"`
+}

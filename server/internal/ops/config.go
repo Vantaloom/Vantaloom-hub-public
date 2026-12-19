@@ -15,24 +15,20 @@ const (
 	DefaultOpsPort = 9800
 	// DefaultPublicPort 是对外 Hub 服务默认端口（0.0.0.0:6050，可在内部管理页热修改）。
 	DefaultPublicPort = 6050
-	// DefaultPublicHost 默认监听所有网卡（对外服务）。
-	DefaultPublicHost = "0.0.0.0"
+	// DefaultPublicHost 初次启动只监听本机。
+	DefaultPublicHost = "127.0.0.1"
 	// DefaultStunAddrs 默认内置经线上验证的高可用国内外公共 STUN 观测点，开箱支持 P2P 打洞。
 	DefaultStunAddrs = "stun.miwifi.com:3478, stun.cloudflare.com:3478, stun.chat.bilibili.com:3478"
 	// DefaultSearchEndpoint 是内置计量搜索网关的默认 Tavily 兼容上游地址。
-	DefaultSearchEndpoint = "https://grok.2capi.com/v1/search"
+	DefaultSearchEndpoint = ""
 )
 
-// RuntimeIngressConfig 描述多源连入（公网 443 直连、CF/反代 WSS、云空间独立域名、P2P STUN 与 QUIC 坐标策略）。
+// RuntimeIngressConfig 描述多源连入（公网 443 直连 TLS、P2P STUN 观测点与跨域白名单策略）。
 type RuntimeIngressConfig struct {
 	Initialized      bool   `json:"initialized,omitempty"`
 	DirectEnabled    bool   `json:"directEnabled"`
 	DirectPublicAddr string `json:"directPublicAddr,omitempty"` // 如 203.0.113.10:443
 	DirectListenPort int    `json:"directListenPort,omitempty"` // 0 = 自动取 DirectPublicAddr 端口
-	RelayWSSURL      string `json:"relayWssUrl,omitempty"`      // 留空时可随 PublicURL 自动推导 wss://<host>/api/loom-relay
-	CloudSpaceHost   string `json:"cloudSpaceHost,omitempty"`   // 如 cloud.example.com
-	RelayQUICAddr    string `json:"relayQuicAddr,omitempty"`    // 如 203.0.113.10:7343
-	AdvertiseQUIC    bool   `json:"advertiseQuic"`              // 默认 false（云安全组未放通 UDP 时不让客户端白试）
 	StunAddrs        string `json:"stunAddrs,omitempty"`
 	AllowedOrigins   string `json:"allowedOrigins,omitempty"`
 }
@@ -42,9 +38,6 @@ func (g *RuntimeIngressConfig) Normalize() {
 	if g.DirectListenPort < 0 || g.DirectListenPort > 65535 {
 		g.DirectListenPort = 0
 	}
-	g.RelayWSSURL = strings.TrimSpace(g.RelayWSSURL)
-	g.CloudSpaceHost = strings.ToLower(strings.TrimSpace(g.CloudSpaceHost))
-	g.RelayQUICAddr = strings.TrimSpace(g.RelayQUICAddr)
 	g.StunAddrs = strings.TrimSpace(g.StunAddrs)
 	if g.StunAddrs == "" {
 		g.StunAddrs = DefaultStunAddrs

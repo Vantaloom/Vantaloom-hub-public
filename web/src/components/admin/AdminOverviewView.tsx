@@ -75,7 +75,7 @@ function FullBleedWaveSvg({
   height?: number
 }) {
   const gradId = useId()
-  const vals = series.length >= 2 ? series : [14, 22, 18, 42, 66, 58, 72, 64, 78]
+  const vals = series.length >= 2 ? series : [0, 0, 0, 0, 0, 0]
   const max = Math.max(...vals, 1)
   const min = Math.min(...vals, 0)
   const span = Math.max(max - min, 1)
@@ -158,9 +158,36 @@ function ChannelSlaCard({
             barColor: "#10b981",
           }
 
-  const durationPct = Math.min(100, Math.max(8, (ch.avgRequestDurationSec / 15) * 100))
+  const hasWindowSamples = ch.samples1h > 0
+  const isNonStreaming = Boolean(ch.nonStreaming)
+  const sampleWin = ch.sampleWindow ?? (hasWindowSamples ? "1h" : "none")
+
+  const windowHeading =
+    sampleWin === "1h"
+      ? t("RECENT PERFORMANCE · LAST HOUR", "近 1 小时实时表现")
+      : sampleWin === "24h"
+        ? t("RECENT PERFORMANCE · LAST 24H", "近 24 小时表现（1h 无调用）")
+        : sampleWin === "7d"
+          ? t("RECENT PERFORMANCE · LAST 7D", "近 7 天表现（24h 无调用）")
+          : t("RECENT PERFORMANCE · NO TRAFFIC", "近期暂无真实调用")
+
+  const windowTagShort =
+    sampleWin === "1h"
+      ? t("1h", "近 1 小时")
+      : sampleWin === "24h"
+        ? t("24h", "近 24 小时")
+        : sampleWin === "7d"
+          ? t("7d", "近 7 天")
+          : t("7d", "近 7 天")
+
+  const maxTpsBar = Math.max(...ch.tpsBars, 1)
+  const durationPct =
+    hasWindowSamples && ch.avgRequestDurationSec > 0
+      ? Math.min(100, Math.max(8, (ch.avgRequestDurationSec / 15) * 100))
+      : 0
   const successPct = Math.min(100, Math.max(0, ch.successRate1hPct))
-  const ttftPct = Math.min(100, Math.max(8, (ch.firstTokenP50Sec / 5) * 100))
+  const hasTtft = !isNonStreaming && hasWindowSamples && ch.firstTokenP50Sec > 0
+  const ttftPct = hasTtft ? Math.min(100, Math.max(8, (ch.firstTokenP50Sec / 5) * 100)) : 0
   const ttftColor =
     ch.firstTokenP50Sec >= 2.2 ? "#e11d48" : ch.firstTokenP50Sec >= 1.4 ? "#f59e0b" : "#10b981"
 
@@ -205,8 +232,14 @@ function ChannelSlaCard({
             <span className="truncate">{t("Dialog Latency", "对话延迟")}</span>
           </p>
           <p className="mt-1.5 font-mono text-[20px] font-bold leading-none text-[#141416]">
-            {ch.dialogLatencyMs}
-            <span className="ml-1 text-[12px] font-medium text-[#8e8e94]">ms</span>
+            {ch.dialogLatencyMs > 0 ? (
+              <>
+                {ch.dialogLatencyMs}
+                <span className="ml-1 text-[12px] font-medium text-[#8e8e94]">ms</span>
+              </>
+            ) : (
+              <span className="text-[#8e8e94]">—</span>
+            )}
           </p>
         </div>
 
@@ -216,8 +249,14 @@ function ChannelSlaCard({
             <span className="truncate">{t("Endpoint Ping", "接口延迟")}</span>
           </p>
           <p className="mt-1.5 font-mono text-[20px] font-bold leading-none text-[#141416]">
-            {ch.endpointPingMs}
-            <span className="ml-1 text-[12px] font-medium text-[#8e8e94]">ms</span>
+            {ch.endpointPingMs > 0 ? (
+              <>
+                {ch.endpointPingMs}
+                <span className="ml-1 text-[12px] font-medium text-[#8e8e94]">ms</span>
+              </>
+            ) : (
+              <span className="text-[#8e8e94]">—</span>
+            )}
           </p>
         </div>
       </div>
@@ -236,12 +275,12 @@ function ChannelSlaCard({
         </span>
       </div>
 
-      {/* 4. 近 1 小时实时表现（AVG TPS 柱条 + 3 项指标进度条） */}
+      {/* 4. 实时/近期表现（自适应 1h -> 24h -> 7d；AVG TPS 柱条 + 3 项指标进度条） */}
       <div className="mt-3 space-y-2.5">
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className="inline-flex items-center gap-1.5 font-semibold text-[#52525b]">
             <BarChart3 className="h-3.5 w-3.5 text-[#1f7a4c]" />
-            <span>{t("RECENT PERFORMANCE · LAST HOUR", "近 1 小时实时表现")}</span>
+            <span>{windowHeading}</span>
           </span>
           <span className="font-mono text-[#8e8e94]">
             {t("Updated", "更新")} {fmtClock(ch.updatedAt)}
@@ -253,23 +292,36 @@ function ChannelSlaCard({
             <p className="text-[10.5px] font-semibold uppercase tracking-[0.04em] text-[#8e8e94]">
               {t("AVG TPS", "平均吐字速度")}
             </p>
-            <p className="mt-0.5 font-mono text-[18px] font-bold leading-none text-[#141416]">
-              {ch.avgTps.toFixed(1)}
-              <span className="ml-1 text-[11.5px] font-medium text-[#8e8e94]">token/s</span>
-            </p>
+            {isNonStreaming ? (
+              <p className="mt-1 text-[12.5px] font-semibold text-[#8e8e94]">
+                {t("N/A (Non-streaming)", "不适用（非流式）")}
+              </p>
+            ) : ch.avgTps > 0 ? (
+              <p className="mt-0.5 font-mono text-[18px] font-bold leading-none text-[#141416]">
+                {ch.avgTps.toFixed(1)}
+                <span className="ml-1 text-[11.5px] font-medium text-[#8e8e94]">token/s</span>
+              </p>
+            ) : (
+              <p className="mt-0.5 font-mono text-[18px] font-bold leading-none text-[#8e8e94]">—</p>
+            )}
           </div>
 
           <div className="flex h-[32px] flex-1 max-w-[190px] items-end gap-1">
-            {ch.tpsBars.map((val, i) => (
-              <span
-                key={i}
-                style={{
-                  height: `${Math.max(22, Math.min(100, val))}%`,
-                  backgroundColor: statusStyle.barColor,
-                }}
-                className="flex-1 rounded-[3px] opacity-90"
-              />
-            ))}
+            {ch.tpsBars.map((val, i) => {
+              const active = !isNonStreaming && val > 0
+              const pct = active ? Math.max(18, Math.min(100, Math.round((val / maxTpsBar) * 100))) : 12
+              return (
+                <span
+                  key={i}
+                  title={active ? `${val} token/s` : t("Idle", "无采样")}
+                  style={{
+                    height: `${pct}%`,
+                    backgroundColor: active ? statusStyle.barColor : "rgba(20, 20, 22, 0.08)",
+                  }}
+                  className="flex-1 rounded-[3px] opacity-90"
+                />
+              )
+            })}
           </div>
         </div>
 
@@ -279,7 +331,7 @@ function ChannelSlaCard({
             <div className="mb-1 flex items-center justify-between text-[11px]">
               <span className="font-medium text-[#71717a]">{t("Avg Request Duration", "平均请求耗时")}</span>
               <span className="font-mono font-bold text-[#141416]">
-                {ch.avgRequestDurationSec.toFixed(2)}s
+                {hasWindowSamples && ch.avgRequestDurationSec > 0 ? `${ch.avgRequestDurationSec.toFixed(2)}s` : "—"}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
@@ -315,7 +367,11 @@ function ChannelSlaCard({
             <div className="mb-1 flex items-center justify-between text-[11px]">
               <span className="font-medium text-[#71717a]">{t("First Token (P50)", "首字时间 (P50)")}</span>
               <span className="font-mono font-bold text-[#141416]">
-                {ch.firstTokenP50Sec.toFixed(2)}s
+                {isNonStreaming
+                  ? t("N/A", "不适用")
+                  : hasTtft
+                    ? `${ch.firstTokenP50Sec.toFixed(2)}s`
+                    : "—"}
               </span>
             </div>
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.06]">
@@ -328,14 +384,18 @@ function ChannelSlaCard({
         </div>
 
         <p className="font-mono text-[11px] text-[#8e8e94]">
-          {ch.samples1h.toLocaleString()} {t("samples", "次真实调用采样")}
+          {hasWindowSamples
+            ? `${ch.samples1h.toLocaleString()} ${t(`samples (${windowTagShort})`, `次真实调用采样（${windowTagShort}）`)}`
+            : t("No real samples in last 7 days", "近 7 天暂无真实调用采样")}
         </p>
       </div>
 
-      {/* 5. 底部 60 点历史状态胶囊条（PAST -> NOW） */}
+      {/* 5. 底部 60 点历史状态胶囊条（PAST -> NOW，无异常/空闲默认展示 100% 绿条，仅真实故障标黄/红） */}
       <div className="mt-4 border-t border-black/[0.05] pt-3">
         <div className="mb-2 flex items-center justify-between text-[10.5px] font-semibold tracking-[0.04em] text-[#8e8e94]">
-          <span>{t("HISTORY (60 PTS)", "历史状态 (60 点)")}</span>
+          <span>
+            {t(`HISTORY (${windowTagShort} · 60 PTS)`, `历史状态（${windowTagShort} · 60 点）`)}
+          </span>
           <span className="font-mono">
             {t(`NEXT UPDATE IN ${nextRefreshSec}S`, `${nextRefreshSec}s 后刷新`)}
           </span>
@@ -343,13 +403,18 @@ function ChannelSlaCard({
 
         <div className="flex h-[24px] items-end gap-[2px]">
           {ch.history60.map((state, idx) => {
-            const hClass = state === "ok" ? "h-full bg-[#10b981]" : state === "degraded" ? "h-[60%] bg-[#f59e0b]" : "h-[36%] bg-[#ef4444]"
+            const hClass =
+              state === "down"
+                ? "h-[36%] bg-[#ef4444]"
+                : state === "degraded"
+                  ? "h-[60%] bg-[#f59e0b]"
+                  : "h-full bg-[#10b981]"
             const tip =
-              state === "ok"
-                ? t("Healthy", "正常")
+              state === "down"
+                ? t("Failed", "异常")
                 : state === "degraded"
                   ? t("Degraded", "降级")
-                  : t("Failed", "异常")
+                  : t("Healthy", "正常")
             return (
               <span
                 key={idx}
@@ -496,15 +561,37 @@ export function AdminOverviewView({
     }
   }, [refreshKey])
 
-  // Gentle 60s countdown visual for SLA heartbeat
+  // Live 60s SLA auto-refresh countdown
   useEffect(() => {
+    let alive = true
     const id = window.setInterval(() => {
-      setNextRefreshSec((s) => (s <= 1 ? 60 : s - 1))
+      setNextRefreshSec((s) => {
+        if (s <= 1) {
+          void fetchAdminChannelSla()
+            .then((res) => {
+              if (alive) setSlaChannels(res.channels)
+            })
+            .catch(() => {})
+          return 60
+        }
+        return s - 1
+      })
     }, 1000)
-    return () => window.clearInterval(id)
+    return () => {
+      alive = false
+      window.clearInterval(id)
+    }
   }, [])
 
   const totals7d = analytics7d?.totals
+  const spendSeries7d = useMemo(() => {
+    const pts = analytics7d?.daily ?? []
+    return pts.map((p) => p.costMicro)
+  }, [analytics7d])
+  const reqSeries7d = useMemo(() => {
+    const pts = analytics7d?.daily ?? []
+    return pts.map((p) => p.requests)
+  }, [analytics7d])
   const failurePct =
     totals7d && totals7d.requests > 0 ? (totals7d.failures / totals7d.requests) * 100 : 0
   const onlinePct =
@@ -514,14 +601,15 @@ export function AdminOverviewView({
 
   const reqCompact = fmtCompactCount(totals7d?.requests ?? 0)
 
-  // Sorted worst-first SLA channels
-  const sortedSla = useMemo(
-    () =>
-      [...slaChannels].sort(
-        (a, b) => a.availability7dPct - b.availability7dPct || a.successRate1hPct - b.successRate1hPct,
-      ),
-    [slaChannels],
-  )
+  // Sorted worst-first SLA channels (outage/degraded first, then lower availability, then active ahead of unused)
+  const sortedSla = useMemo(() => {
+    const rank = (st: ChannelSlaItem["status"]) => (st === "outage" ? 0 : st === "degraded" ? 1 : 2)
+    return [...slaChannels].sort((a, b) => {
+      if (rank(a.status) !== rank(b.status)) return rank(a.status) - rank(b.status)
+      if (a.availability7dPct !== b.availability7dPct) return a.availability7dPct - b.availability7dPct
+      return (b.samples7d ?? b.samples1h) - (a.samples7d ?? a.samples1h)
+    })
+  }, [slaChannels])
   const alertChannelCount = sortedSla.filter((c) => c.status !== "operational").length
 
   const visibleSlaChannels = useMemo(() => {
@@ -704,7 +792,7 @@ export function AdminOverviewView({
       }`}
     >
       <FullBleedWaveSvg
-        series={[20, 29, 25, 44, 61, 56, 70, 66, 78, 73, 82]}
+        series={spendSeries7d}
         color={VTL_PALETTE.emerald}
         height={compact ? 58 : 84}
       />
@@ -744,7 +832,7 @@ export function AdminOverviewView({
       }`}
     >
       <FullBleedWaveSvg
-        series={[16, 25, 38, 33, 52, 68, 64, 71, 63, 76, 72]}
+        series={reqSeries7d}
         color={VTL_PALETTE.violet}
         height={compact ? 58 : 84}
       />
@@ -842,45 +930,57 @@ export function AdminOverviewView({
           </h3>
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-              alertChannelCount > 0
-                ? "bg-rose-50 text-rose-600"
-                : "bg-emerald-50 text-[#1f7a4c]"
+              sortedSla.length === 0
+                ? "bg-[#f4f5f7] text-[#71717a]"
+                : alertChannelCount > 0
+                  ? "bg-rose-50 text-rose-600"
+                  : "bg-emerald-50 text-[#1f7a4c]"
             }`}
           >
-            {alertChannelCount > 0
-              ? t(`${alertChannelCount} degraded / alerting`, `${alertChannelCount} 个渠道告警`)
-              : t("All channels healthy", "全部渠道正常")}
+            {sortedSla.length === 0
+              ? t("No channels configured", "暂未配置渠道")
+              : alertChannelCount > 0
+                ? t(`${alertChannelCount} degraded / alerting`, `${alertChannelCount} 个渠道告警`)
+                : t("All channels healthy", "全部渠道正常")}
           </span>
         </div>
 
-        <div className="w-full sm:w-[230px]">
-          <PrismSelect
-            fullWidth
-            align="right"
-            ariaLabel={t("Select SLA channels to display", "切换显示的 SLA 渠道")}
-            value={slaFilter}
-            onChange={setSlaFilter}
-            options={slaOptions}
-          />
-        </div>
+        {sortedSla.length > 0 && (
+          <div className="w-full sm:w-[230px]">
+            <PrismSelect
+              fullWidth
+              align="right"
+              ariaLabel={t("Select SLA channels to display", "切换显示的 SLA 渠道")}
+              value={slaFilter}
+              onChange={setSlaFilter}
+              options={slaOptions}
+            />
+          </div>
+        )}
       </div>
 
-      <div
-        className={`grid grid-cols-1 gap-4 ${
-          visibleSlaChannels.length > 1 ? "lg:grid-cols-2" : ""
-        }`}
-      >
-        {visibleSlaChannels.map((ch) => (
-          <motion.div
-            key={ch.id}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: EASE_GALLERY }}
-          >
-            <ChannelSlaCard ch={ch} nextRefreshSec={nextRefreshSec} />
-          </motion.div>
-        ))}
-      </div>
+      {visibleSlaChannels.length === 0 ? (
+        <PrismCard className="px-5 py-10 text-center text-[13px] text-[#8e8e94]">
+          {t("No official model channels or Jev upstreams configured yet.", "暂未配置官方模型供应商或 Jev 上游渠道。")}
+        </PrismCard>
+      ) : (
+        <div
+          className={`grid grid-cols-1 gap-4 ${
+            visibleSlaChannels.length > 1 ? "lg:grid-cols-2" : ""
+          }`}
+        >
+          {visibleSlaChannels.map((ch) => (
+            <motion.div
+              key={ch.id}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.22, ease: EASE_GALLERY }}
+            >
+              <ChannelSlaCard ch={ch} nextRefreshSec={nextRefreshSec} />
+            </motion.div>
+          ))}
+        </div>
+      )}
     </section>
   )
 

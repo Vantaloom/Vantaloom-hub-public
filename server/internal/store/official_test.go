@@ -219,14 +219,14 @@ func TestDeletePlanInUse(t *testing.T) {
 	}
 }
 
-func TestBalanceResetRunsOnce(t *testing.T) {
+func TestBalancePersistsAfterRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	s, err := New(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	u, _ := s.CreateUser("u", "u@example.com", "h")
-	// 迁移已经在 New 里跑过（空库）。之后充的钱，下次启动不能再被清掉。
+	// 充值后重启应保留余额。
 	if _, err := s.CreditBalance(u.ID, 7_000_000); err != nil {
 		t.Fatal(err)
 	}
@@ -237,30 +237,7 @@ func TestBalanceResetRunsOnce(t *testing.T) {
 	}
 	defer s2.Close()
 	if bal, _ := s2.GetBalance(u.ID); bal != 7_000_000 {
-		t.Fatalf("余额清零只能跑一次，重启后余额应还是 7 USD，得到 %d", bal)
-	}
-}
-
-func TestBalanceResetClearsLegacyBalances(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "hub.db")
-	s, err := New(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, _ := s.CreateUser("u", "u@example.com", "h")
-	s.CreditBalance(u.ID, 9_000_000)
-	// 模拟「迁移之前的老库」：删掉标记，下次启动应清零一次。
-	if _, err := s.db.Exec(`DELETE FROM settings WHERE key = ?`, balanceResetMigrationKey); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s2, err := New(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s2.Close()
-	if bal, _ := s2.GetBalance(u.ID); bal != 0 {
-		t.Fatalf("老库的余额应清零，得到 %d", bal)
+		t.Fatalf("重启后余额应还是 7 USD，得到 %d", bal)
 	}
 }
 

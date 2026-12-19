@@ -6,29 +6,17 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
-	"github.com/vantaloom/hub/internal/api"
-	"github.com/vantaloom/hub/internal/auth"
 	"github.com/vantaloom/hub/internal/daemon"
-	"github.com/vantaloom/hub/internal/edgebridge"
-	"github.com/vantaloom/hub/internal/models"
-	"github.com/vantaloom/hub/internal/netstats"
-	"github.com/vantaloom/hub/internal/npmmirror"
 	"github.com/vantaloom/hub/internal/ops"
-	"github.com/vantaloom/hub/internal/relay"
-	"github.com/vantaloom/hub/internal/signaling"
-	"github.com/vantaloom/hub/internal/store"
 	"github.com/vantaloom/hub/internal/updater"
-	"github.com/vantaloom/hub/internal/webembed"
 )
 
 func shouldUseLegacyFlagMode(args []string) bool {
@@ -63,7 +51,6 @@ func runCLI(args []string) int {
 			cmd = lower
 			rest = args[1:]
 		default:
-			// 支持 `vantaloom-hub 9850` 直接传本机运维端口启动
 			if p, err := strconv.Atoi(first); err == nil && p >= 1 && p <= 65535 {
 				cmd = "start"
 				rest = append([]string{"--port", strconv.Itoa(p)}, args[1:]...)
@@ -112,7 +99,7 @@ func runCLI(args []string) int {
 }
 
 func printCLIUsage() {
-	fmt.Printf(`Vantaloom Hub v%s — 多机协同与中继控制中心 CLI
+	fmt.Printf(`Vantaloom Hub v%s — 多机有向组网、VMH 官方网关与插件市场服务 CLI
 
 用法:
   vantaloom-hub [port]                       启动常驻守护服务（默认本机内部管理端口 9800）
@@ -121,9 +108,9 @@ func printCLIUsage() {
   vantaloom-hub stop                         安全停止常驻守护服务
   vantaloom-hub restart [--port <端口>]      平滑重启常驻守护服务
   vantaloom-hub logs [-n 100] [-f]           查看运行日志
-  vantaloom-hub update [--mirror <镜像URL>]  从 GitHub Release 检查并自更新（支持国内镜像回退）
+  vantaloom-hub update [--mirror <镜像URL>]  从 GitHub Release 检查并自更新
   vantaloom-hub reset-2fa                    在本机终端重置内部运维台 2FA 绑定
-  vantaloom-hub service <install|uninstall>  注册/卸载系统开机自启服务 (systemd/launchd/计划任务)
+  vantaloom-hub service <install|uninstall>  注册/卸载系统开机自启服务
   vantaloom-hub version                      显示当前版本号
 
 常用参数:
@@ -153,7 +140,6 @@ func parseCommonFlags(name string, args []string) (*commonFlags, error) {
 	fs.StringVar(&out.webDir, "web", "", "optional static web directory override")
 	fs.BoolVar(&out.foreground, "foreground", false, "run in foreground without detached supervisor")
 
-	// 支持位置参数再带一个纯数字端口，如 `vantaloom-hub start 9820`（跳过带值选项的参数值）
 	cleaned := make([]string, 0, len(args))
 	positionalPort := 0
 	flagsWithValue := map[string]bool{
@@ -405,7 +391,7 @@ func cmdLogs(args []string) int {
 
 func cmdUpdate(args []string) int {
 	fs := flag.NewFlagSet("update", flag.ContinueOnError)
-	mirror := fs.String("mirror", os.Getenv("VANTALOOM_HUB_MIRROR"), "optional GitHub mirror prefix (e.g. https://ghfast.top/)")
+	mirror := fs.String("mirror", os.Getenv("VANTALOOM_HUB_MIRROR"), "optional GitHub mirror prefix")
 	checkOnly := fs.Bool("check", false, "only check latest version without installing")
 	dataDir := fs.String("data-dir", daemon.DefaultDataDir(), "hub data directory")
 	if err := fs.Parse(args); err != nil {
@@ -454,7 +440,6 @@ func cmdUpdate(args []string) int {
 		fmt.Printf("已完成 v%s 校验替换。\n", info.LatestVersion)
 	}
 
-	// 若当前有常驻守护实例在跑，平滑重启加载新版本
 	if st, err := daemon.ReadDaemonState(absDir); err == nil && st.MgmtPort > 0 {
 		probe := daemon.ProbePort(st.MgmtPort)
 		if probe.Occupied && probe.IsHub {
@@ -463,76 +448,6 @@ func cmdUpdate(args []string) int {
 		}
 	}
 	return 0
-}
-
-func cmdReset2FA(args []string) int {
-	fs := flag.NewFlagSet("reset-2fa", flag.ContinueOnError)
-	dataDir := fs.String("data-dir", daemon.DefaultDataDir(), "hub data directory")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	absDir, _ := filepath.Abs(*dataDir)
-	dbPath := daemon.DBFilePath(absDir)
-	if _, err := os.Stat(dbPath); err != nil {
-		fmt.Fprintf(os.Stderr, "未找到数据库文件 %s\n", dbPath)
-		return 1
-	}
-	signingKey, err := daemon.LoadOrCreateSigningKey(absDir)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "读取签名密钥失败: %v\n", err)
-		return 1
-	}
-	auth.InitJWTSecret(signingKey)
-	st, err := store.New(dbPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "打开数据库失败: %v\n", err)
-		return 1
-	}
-	defer st.Close()
-
-	if err := ops.ResetTwoFactor(st); err != nil {
-		fmt.Fprintf(os.Stderr, "重置内部运维 2FA 失败: %v\n", err)
-		return 1
-	}
-	fmt.Println("已重置本机内部运维台 2FA 绑定。重新访问 http://127.0.0.1:<port> 即可重新扫码初始化。")
-	return 0
-}
-
-func cmdService(args []string) int {
-	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "用法: vantaloom-hub service <install|uninstall> [--port <port>] [--data-dir <dir>]")
-		return 2
-	}
-	sub := strings.ToLower(strings.TrimSpace(args[0]))
-	switch sub {
-	case "install":
-		cf, err := parseCommonFlags("service install", args[1:])
-		if err != nil {
-			return 2
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "读取可执行文件路径失败: %v\n", err)
-			return 1
-		}
-		target, err := daemon.InstallBootService(exe, cf.dataDir, cf.port)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "%v\n", err)
-			return 1
-		}
-		fmt.Printf("已注册开机自启服务: %s\n", target)
-		return 0
-	case "uninstall", "remove":
-		if err := daemon.UninstallBootService(); err != nil {
-			fmt.Fprintf(os.Stderr, "卸载服务失败: %v\n", err)
-			return 1
-		}
-		fmt.Println("已移除 Vantaloom Hub 开机自启服务。")
-		return 0
-	default:
-		fmt.Fprintf(os.Stderr, "未知 service 操作 %q（支持 install / uninstall）\n", sub)
-		return 2
-	}
 }
 
 func cmdInternalSupervise(args []string) int {
@@ -560,364 +475,4 @@ func cmdInternalServe(args []string) int {
 		return 2
 	}
 	return runManagedHubWorker(cf.dataDir, cf.port, cf.publicPort, cf.webDir)
-}
-
-func resolveStaticWebRoot(explicit string) string {
-	if explicit != "" {
-		if abs, err := filepath.Abs(explicit); err == nil && fileExists(filepath.Join(abs, "index.html")) {
-			return abs
-		}
-	}
-	if envWeb := strings.TrimSpace(os.Getenv("HUB_WEB_DIR")); envWeb != "" {
-		if abs, err := filepath.Abs(envWeb); err == nil && fileExists(filepath.Join(abs, "index.html")) {
-			return abs
-		}
-	}
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		for _, rel := range []string{
-			filepath.Join(exeDir, "web", "out"),
-			filepath.Join(exeDir, "web"),
-			filepath.Join(exeDir, "..", "web", "out"),
-		} {
-			if abs, err := filepath.Abs(rel); err == nil && fileExists(filepath.Join(abs, "index.html")) {
-				return abs
-			}
-		}
-	}
-	for _, rel := range []string{filepath.Join("web", "out"), "web"} {
-		if abs, err := filepath.Abs(rel); err == nil && fileExists(filepath.Join(abs, "index.html")) {
-			return abs
-		}
-	}
-	return ""
-}
-
-// runManagedHubWorker 同时承载：
-//   1. 127.0.0.1:<mgmtPort> 本机无密码 2FA 内部初始化与运维 WebUI
-//   2. <publicHost>:<publicPort> 可热切换端口与网卡的对外 Hub 服务
-func runManagedHubWorker(dataDir string, mgmtPort int, initialPublicPort int, explicitWebDir string) int {
-	if err := daemon.EnsureDataLayout(dataDir); err != nil {
-		log.Printf("Failed to prepare data dir %s: %v", dataDir, err)
-		return 1
-	}
-
-	logRing := ops.NewLogRing(400)
-	log.SetOutput(io.MultiWriter(os.Stderr, logRing))
-
-	signingKey, err := daemon.LoadOrCreateSigningKey(dataDir)
-	if err != nil {
-		log.Printf("Failed to initialize signing key: %v", err)
-		return 1
-	}
-	auth.InitJWTSecret(signingKey)
-
-	dbPath := daemon.DBFilePath(dataDir)
-	st, err := store.New(dbPath)
-	if err != nil {
-		log.Printf("Failed to open SQLite store (%s): %v", dbPath, err)
-		return 1
-	}
-	defer st.Close()
-
-	auth.SetAccountChecker(st.UserExists)
-	auth.SetTokenStateProvider(st)
-
-	regEnv := registrationConfigFromEnv()
-	cfgOverrides := ops.DefaultConfigOverrides{
-		PublicPort:     initialPublicPort,
-		VerifyEmail:    regEnv.Mailer != nil && regEnv.VerifyEmail,
-		VerifyEmailSet: true,
-	}
-	cfgPath := daemon.ConfigFilePath(dataDir)
-	runtimeCfg, cfgExisted, err := ops.LoadOrInitConfig(cfgPath, cfgOverrides)
-	if err != nil {
-		log.Printf("Failed to load runtime config: %v", err)
-		return 1
-	}
-	seededSMTP := ops.SeedSMTPFromEnvIfUnset(st, runtimeCfg)
-	seededExt := ops.SeedIngressAndSearchFromEnvIfUnset(st, runtimeCfg)
-	if seededSMTP || seededExt {
-		_ = ops.SaveConfig(cfgPath, runtimeCfg)
-	}
-
-	bgCtx, bgCancel := context.WithCancel(context.Background())
-	defer bgCancel()
-
-	statsTracker := netstats.NewTracker()
-	statsTracker.SetAuditSink(func(event, source, detail string) {
-		st.AppendSecurityLog(models.SecurityLogEntry{
-			Event:   event,
-			Success: false,
-			IP:      source,
-			Detail:  detail,
-		})
-	})
-	go statsTracker.Start(bgCtx)
-
-	go st.Usage.Start(bgCtx)
-	go runGC(bgCtx, st)
-
-	sig := signaling.NewServer()
-	sig.SetMachineAuthorizer(func(userID, machineID string) bool {
-		ok, err := st.UserCanReachMachine(userID, machineID)
-		return err == nil && ok
-	})
-	sig.SetIsolationLookup(func(machineID string) bool {
-		iso, err := st.MachineIsolatedByID(machineID)
-		return err == nil && iso
-	})
-
-	relayQuicAddr := strings.TrimSpace(runtimeCfg.Ingress.RelayQUICAddr)
-	relayListenAddr := relayListenFromPublic(relayQuicAddr)
-	relaySrv := relay.NewServer(relayListenAddr)
-	relaySrv.SetStatsTracker(statsTracker)
-	relayKeyFile := strings.TrimSpace(os.Getenv("LOOM_RELAY_KEY_FILE"))
-	if relayKeyFile == "" {
-		legacyPem := filepath.Join(filepath.Dir(dbPath), "relay-key.pem")
-		defaultPem := filepath.Join(dataDir, "relay-key.pem")
-		legacyDer := filepath.Join(dataDir, "runtime", "relay-spki.der")
-		switch {
-		case fileExists(legacyPem):
-			relayKeyFile = legacyPem
-		case fileExists(legacyDer):
-			relayKeyFile = legacyDer
-		default:
-			relayKeyFile = defaultPem
-		}
-	}
-	relaySrv.SetKeyFile(relayKeyFile)
-	relaySrv.SetMachineAuthorizer(func(userID, machineID string) bool {
-		ok, err := st.UserCanReachMachine(userID, machineID)
-		return err == nil && ok
-	})
-	relaySrv.SetIsolationLookup(func(machineID string) bool {
-		iso, err := st.MachineIsolatedByID(machineID)
-		return err != nil || iso
-	})
-
-	var officialGateway atomic.Pointer[http.Handler]
-	relaySrv.SetDirectHandler("/api/official/v1/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h := officialGateway.Load(); h != nil {
-			(*h).ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "official gateway not ready", http.StatusServiceUnavailable)
-	}))
-	var cloudBridgeConnect atomic.Pointer[http.Handler]
-	var directAPI atomic.Pointer[http.Handler]
-	serveDirectAPI := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h := directAPI.Load()
-		if h == nil {
-			http.Error(w, "hub api not ready", http.StatusServiceUnavailable)
-			return
-		}
-		for _, name := range []string{"CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP", "True-Client-IP"} {
-			r.Header.Del(name)
-		}
-		(*h).ServeHTTP(w, r)
-	})
-	relaySrv.SetDirectHandler("/api/", serveDirectAPI)
-	relaySrv.SetDirectHandler("/v1/", serveDirectAPI)
-	relaySrv.SetDirectHandler("GET /api/cloudbridge/connect", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h := cloudBridgeConnect.Load(); h != nil {
-			(*h).ServeHTTP(w, r)
-			return
-		}
-		http.Error(w, "cloud bridge not ready", http.StatusServiceUnavailable)
-	}))
-	if relayQuicAddr != "" {
-		if err := relaySrv.Start(bgCtx); err != nil {
-			log.Printf("[relay] 启动失败: %v", err)
-		} else {
-			defer relaySrv.Close()
-			log.Printf("[relay] 中继监听 %s (公网坐标 %s)", relayListenAddr, relayQuicAddr)
-		}
-
-		stunAddr := os.Getenv("LOOM_RELAY_STUN_ADDR")
-		if stunAddr == "" {
-			stunAddr = incrementPort(relayListenFromPublic(relayQuicAddr))
-		} else {
-			stunAddr = relayListenFromPublic(stunAddr)
-		}
-		if stunSrv, err := relay.NewStunOnlyServer(stunAddr); err != nil {
-			log.Printf("[stun] 第二观测点启动失败: %v", err)
-		} else {
-			defer stunSrv.Close()
-			log.Printf("[stun] STUN 监听 %s", stunSrv.Addr())
-		}
-	}
-
-	skillsDir := os.Getenv("HUB_SKILLS_DIR")
-	if skillsDir == "" {
-		skillsDir = filepath.Join(dataDir, "skills")
-	}
-	pluginsDir := os.Getenv("HUB_PLUGINS_DIR")
-	if pluginsDir == "" {
-		pluginsDir = filepath.Join(dataDir, "plugins")
-	}
-
-	apiSrv := api.NewServer(st, sig, relaySrv, skillsDir, pluginsDir, runtimeCfg.Search.Endpoint, "")
-	apiSrv.SetStatsTracker(statsTracker)
-	ops.ApplySearchToRuntime(st, apiSrv, runtimeCfg)
-	gateway := apiSrv.OfficialGateway()
-	officialGateway.Store(&gateway)
-	bridge := apiSrv.CloudBridgeConnectHandler()
-	cloudBridgeConnect.Store(&bridge)
-	apiSrv.ConfigureOfficialDirect(func() (string, string) {
-		addr := relaySrv.WSSDirectAddr()
-		if addr == "" {
-			return "", ""
-		}
-		return "https://" + addr + "/api/official/v1", relaySrv.SPKIFingerprint()
-	})
-	go apiSrv.RunOfficialGC(bgCtx)
-	go apiSrv.RunRelayWatchdog(bgCtx)
-
-	regEnv.VerifyEmail = runtimeCfg.VerifyEmail
-	if builtMailer, _, mErr := ops.BuildMailerFromRuntime(st, runtimeCfg.SMTP); mErr == nil && builtMailer != nil {
-		regEnv.Mailer = builtMailer
-		regEnv.DailyMailLimit = runtimeCfg.SMTP.DailyMailLimit
-	}
-	log.Printf("  Register:   %s", apiSrv.ConfigureRegistration(regEnv))
-	if regEnv.Mailer != nil || runtimeCfg.SMTP.AllowedDomains != "" {
-		apiSrv.SetRuntimeMailerAndDomains(regEnv.Mailer, runtimeCfg.SMTP.DailyMailLimit, runtimeCfg.SMTP.AllowedDomains)
-	}
-	apiSrv.SetRuntimeAuthPolicy(runtimeCfg.VerifyEmail, runtimeCfg.RegistrationOpen)
-	if err := ops.ApplyIngressToRuntime(bgCtx, relaySrv, apiSrv, runtimeCfg); err != nil {
-		log.Printf("[ingress] 初始直连监听受阻（可通过本机运维台调整）: %v", err)
-	}
-	log.Printf("  CloudSpace: %s", apiSrv.ConfigureCloudSpaceHost(runtimeCfg.Ingress.CloudSpaceHost))
-
-	edgeBridgeSvc, ebErr := edgebridge.NewService(edgebridge.Options{
-		RootDir:       filepath.Join(dataDir, "edge-bridge"),
-		InitialConfig: runtimeCfg.EdgeBridge,
-		PrivateKeyPEM: ops.LoadSealedEdgePrivateKey(st),
-		Stats:         statsTracker,
-	})
-	if ebErr != nil {
-		log.Printf("[edge-bridge] 初始化失败: %v", ebErr)
-	} else {
-		go edgeBridgeSvc.Start(bgCtx)
-	}
-
-	npmMirrorSvc, nmErr := npmmirror.NewService(npmmirror.Options{
-		RootDir:       filepath.Join(dataDir, "npm-mirror"),
-		InitialConfig: runtimeCfg.NpmMirror,
-		PublicURLGetter: func() string {
-			return runtimeCfg.PublicURL
-		},
-	})
-	if nmErr != nil {
-		log.Printf("[npm-mirror] 初始化失败: %v", nmErr)
-	} else {
-		apiSrv.SetNpmMirrorHandler(npmMirrorSvc)
-		go npmMirrorSvc.Start(bgCtx)
-	}
-
-	webRoot := resolveStaticWebRoot(explicitWebDir)
-	publicMux := newTopMux(apiSrv, webRoot)
-	publicHandler := apiSrv.WithDynamicCloudSpaceHost(withSecurityHeaders(withCORS(publicMux)))
-	directAPI.Store(&publicHandler)
-
-	pubMgr := ops.NewPublicListenerManager(publicHandler)
-	pubMgr.SetStatsTracker(statsTracker)
-	defer pubMgr.Close()
-	snap, pubErr := pubMgr.StartInitial(runtimeCfg.PublicHost, runtimeCfg.PublicPort, mgmtPort, !cfgExisted)
-	if pubErr != nil {
-		log.Printf("[public] 初始对外监听 %s:%d 启动受阻（可通过本机运维台调整）: %v", runtimeCfg.PublicHost, runtimeCfg.PublicPort, pubErr)
-	} else {
-		if snap.Port != runtimeCfg.PublicPort {
-			runtimeCfg.PublicPort = snap.Port
-			_ = ops.SaveConfig(cfgPath, runtimeCfg)
-		}
-		log.Printf("[public] 对外监听已就绪 %s", snap.BoundAddr)
-	}
-
-	opsLn, err := ops.ListenLoopbackExclusive(mgmtPort)
-	if err != nil {
-		log.Printf("[ops] 无法绑定本机内部运维端口 127.0.0.1:%d: %v", mgmtPort, err)
-		return 1
-	}
-
-	supervised := os.Getenv(daemon.EnvSupervised) == "1"
-	restarts, _ := strconv.Atoi(os.Getenv(daemon.EnvRestartCount))
-	ctrlToken := strings.TrimSpace(os.Getenv(daemon.EnvControlToken))
-	if ctrlToken == "" {
-		ctrlToken, _ = daemon.LoadOrCreateControlToken(dataDir)
-	}
-
-	stopCh := make(chan bool, 1)
-	opsSrv := ops.NewServer(ops.ServerOptions{
-		Store:        st,
-		APIServer:    apiSrv,
-		RelayServer:  relaySrv,
-		PublicMgr:    pubMgr,
-		EdgeBridge:   edgeBridgeSvc,
-		NetStats:     statsTracker,
-		NpmMirror:    npmMirrorSvc,
-		RuntimeCtx:   bgCtx,
-		Config:       runtimeCfg,
-		ConfigPath:   cfgPath,
-		DBPath:       dbPath,
-		DataDir:      dataDir,
-		LogFilePath:  daemon.LogFilePath(dataDir),
-		LogRing:      logRing,
-		WebRoot:      webRoot,
-		EmbeddedWeb:  webembed.FS(),
-		MgmtPort:     mgmtPort,
-		Supervised:   supervised,
-		RestartCount: restarts,
-		ControlToken: ctrlToken,
-		StartedAt:    time.Now().UTC(),
-		OnStopRequest: func(restart bool) {
-			select {
-			case stopCh <- restart:
-			default:
-			}
-		},
-	})
-
-	opsHTTP := &http.Server{
-		Handler:           opsSrv,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		MaxHeaderBytes:    1 << 20,
-	}
-
-	log.Printf("Vantaloom Hub v%s started (Ops: http://127.0.0.1:%d, Public: %s)",
-		updater.NormalizeVersion(updater.Version), mgmtPort, snap.BoundAddr)
-
-	serveErrCh := make(chan error, 1)
-	go func() {
-		serveErrCh <- opsHTTP.Serve(opsLn)
-	}()
-
-	sigOS := make(chan os.Signal, 1)
-	signal.Notify(sigOS, syscall.SIGINT, syscall.SIGTERM)
-
-	restartRequested := false
-	select {
-	case <-sigOS:
-		log.Println("Received OS shutdown signal, stopping...")
-	case restartRequested = <-stopCh:
-		log.Printf("Received control shutdown (restart=%t)...", restartRequested)
-	case serr := <-serveErrCh:
-		if serr != nil && serr != http.ErrServerClosed {
-			log.Printf("Ops HTTP server error: %v", serr)
-			return 1
-		}
-	}
-
-	bgCancel()
-	shCtx, shCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_ = opsHTTP.Shutdown(shCtx)
-	shCancel()
-	pubMgr.Close()
-	_ = st.Close()
-
-	if restartRequested {
-		return updater.ExitCodeUpdateRestart
-	}
-	return 0
 }

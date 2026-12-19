@@ -17,7 +17,7 @@ const (
 
 // accountChecker 让「删号 = 吊销令牌」成立：JWT 签名有效但账号已被删掉的请求一律 401。
 // 在此之前中间件只验签名，被删账号手里的令牌在 7 天内照样能用、还能经
-// /api/auth/renew 无限续期（2026-10-18 清理探测号时发现，Vantaloom-hub#1）。
+// /api/auth/renew 无限续期。
 var accountChecker atomic.Pointer[func(userID string) (bool, error)]
 
 // SetAccountChecker 装上「账号还在不在」的查询（生产接 store.UserExists）。

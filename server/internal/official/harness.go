@@ -9,7 +9,7 @@ import (
 // DefaultPreamble 是云端强制系统提示的默认内容（管理后台可改）。
 //
 // 它由 Hub 加在**每一个**转发给上游的请求的系统提示最前面，客户端去不掉
-// （Vantaloom-hub#6）：就算有人把官方渠道反代出去，请求里也带着 Vantaloom 的提示词。
+// ：就算有人把官方渠道反代出去，请求里也带着 Vantaloom 的提示词。
 // 内容是固定字节，所以不影响上游的提示词缓存。措辞刻意中性——标题生成、审批判官
 // 这类辅助请求也走官方渠道，提示不能改变它们的输出格式。
 const DefaultPreamble = "This request is served through Vantaloom's official channel and is part of the Vantaloom desktop agent. " +

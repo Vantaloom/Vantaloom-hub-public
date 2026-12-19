@@ -446,6 +446,7 @@ export function AdminOpsView({
                       { id: "bug", label: "Bug" },
                       { id: "feature", label: t("Feature", "需求") },
                       { id: "billing", label: t("Billing", "计费") },
+                      { id: "other", label: t("Other", "其他") },
                     ] as const
                   ).map((tp) => (
                     <button

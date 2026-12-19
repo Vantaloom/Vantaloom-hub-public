@@ -16,7 +16,7 @@ import (
 	"github.com/vantaloom/hub/internal/store"
 )
 
-// 官方渠道的转发网关（Vantaloom-hub#3 #6）。
+// 官方渠道的转发网关。
 //
 //	POST /api/official/v1/chat/completions   OpenAI Chat
 //	POST /api/official/v1/responses          OpenAI Responses
@@ -47,7 +47,7 @@ func gatewayProtocolForPath(path string) (protocol, upstreamPath string, ok bool
 	case "/messages":
 		return models.OfficialProtocolAnthropic, "/messages", true
 	case "/jev":
-		// jev 判据（Vantaloom-hub#7）：不是 LLM，鉴权之后走 serveOfficialJev。
+		// jev 判据：不是 LLM，鉴权之后走 serveOfficialJev。
 		return "jev", "", true
 	}
 	return "", "", false
@@ -97,15 +97,15 @@ func (s *Server) handleOfficialGateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2. 机器仍属于账号、没被隔离，且在线（短暂断线有宽限）。
-	exists, isolated, err := s.store.MachineIsolation(sess.UserID, sess.MachineID)
+	// 2. 机器仍属于账号且在线（短暂断线有宽限）。
+	exists, err := s.store.UserCanReachMachine(sess.UserID, sess.MachineID)
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, officialError("retry", "暂时无法确认本机状态，请稍后重试"))
 		return
 	}
-	if !exists || isolated {
+	if !exists {
 		s.official.sessions.RevokeMachine(sess.MachineID)
-		writeJSON(w, http.StatusForbidden, officialError("machine_revoked", "这台机器已不能使用官方渠道（被移出账号或被隔离）"))
+		writeJSON(w, http.StatusForbidden, officialError("machine_revoked", "这台机器已不能使用官方渠道（已被移出账号）"))
 		return
 	}
 	if _, online := s.signaling.MachineOnline(sess.MachineID, officialOnlineGrace); !online {
@@ -157,7 +157,7 @@ func (s *Server) handleOfficialGateway(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	// 6. 改写请求体：上游模型名 + 云端系统提示（管理员可关，#9）（+ OpenAI 流式补 include_usage）。
+	// 6. 改写请求体：上游模型名 + 云端系统提示（管理员可关）（+ OpenAI 流式补 include_usage）。
 	upBody, _, err := official.PrepareUpstreamBody(protocol, body, model.UpstreamModel, s.gatewayPreamble())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, officialError("bad_request", err.Error()))
@@ -327,13 +327,13 @@ func writeOfficialQuotaError(w http.ResponseWriter, err error) {
 		detail := body["error"].(map[string]any)
 		detail["resetsAt"] = quota.ResetsAt.UTC()
 		detail["expiresAt"] = quota.ExpiresAt.UTC()
-		// waitable：订阅到期之前等得到重置。客户端只在 waitable 时才挂起等待（Vantaloom-hub#8）。
+		// waitable：订阅到期之前等得到重置。客户端只在 waitable 时才挂起等待。
 		detail["waitable"] = quota.Waitable()
 		writeJSON(w, http.StatusTooManyRequests, body)
 	case errors.Is(err, store.ErrNoSubscription):
-		writeJSON(w, http.StatusPaymentRequired, officialError("no_subscription", "还没有订阅：到 设置 → 订阅计划 用兑换码开通"))
+		writeJSON(w, http.StatusPaymentRequired, officialError("no_subscription", "还没有订阅：到 设置 / 订阅计划 用兑换码开通"))
 	case errors.Is(err, store.ErrSubscriptionExpired):
-		writeJSON(w, http.StatusPaymentRequired, officialError("subscription_expired", "订阅已到期：到 设置 → 订阅计划 用兑换码续期"))
+		writeJSON(w, http.StatusPaymentRequired, officialError("subscription_expired", "订阅已到期：到 设置 / 订阅计划 用兑换码续期"))
 	case errors.Is(err, store.ErrPlanUnavailable):
 		writeJSON(w, http.StatusPaymentRequired, officialError("plan_unavailable", "你的套餐已下线，请联系管理员"))
 	default:
@@ -342,7 +342,7 @@ func writeOfficialQuotaError(w http.ResponseWriter, err error) {
 	}
 }
 
-// logOfficialTiming 记一次官方渠道请求的分段耗时（主仓 #274「经 Hub 中转首字慢」）。只有时间与字节数，
+// logOfficialTiming 记一次官方渠道请求的分段耗时。只有时间与字节数，
 // 不记任何内容。几段的含义：
 //   - read：从收到请求到读完请求体 = 客户端把整段对话传到 Hub 的时间（长会话的请求体可以有几 MB）；
 //   - prep：鉴权、查额度、改写请求体；
